@@ -28,18 +28,26 @@ create table if not exists recall.exam_admins(user_id uuid references auth.users
  exam uuid references recall.exams on delete cascade,primary key(user_id,exam));
 create table if not exists recall.exam_accounts(user_id uuid primary key references auth.users on delete cascade,
  enrolled uuid references recall.exams, requested uuid references recall.exams, active_admin_exam uuid references recall.exams);
+alter table recall.exam_accounts add column if not exists suspended boolean not null default false;
+create table if not exists recall.learner_exams(user_id uuid references auth.users on delete cascade,
+ exam uuid references recall.exams on delete cascade,primary key(user_id,exam));
+insert into recall.learner_exams select user_id,enrolled from recall.exam_accounts where enrolled is not null on conflict do nothing;
+create or replace function recall.is_suspended() returns boolean language sql stable set search_path='' as $$
+ select exists(select from recall.exam_accounts where user_id=auth.uid() and suspended)
+$$;
 alter table recall.questions add column if not exists exam uuid references recall.exams;
 create or replace function recall.is_owner() returns boolean language sql stable set search_path='' as $$
  select exists(select from recall.super_admin where user_id=auth.uid())
 $$;
 create or replace function recall.is_exam_admin() returns boolean language sql stable set search_path='' as $$
- select exists(select from recall.exam_admins where user_id=auth.uid())
+ select not recall.is_suspended() and exists(select from recall.exam_admins where user_id=auth.uid())
 $$;
 create or replace function recall.current_exam() returns uuid language sql stable set search_path='' as $$
- select case when recall.is_exam_admin() then
+ select case when recall.is_suspended() then null when recall.is_exam_admin() then
  (select e.exam from recall.exam_admins e left join recall.exam_accounts a using(user_id)
  where e.user_id=auth.uid() order by (e.exam=a.active_admin_exam) desc nulls last,e.exam limit 1)
- else (select enrolled from recall.exam_accounts where user_id=auth.uid()) end
+ else (select e.exam from recall.learner_exams e left join recall.exam_accounts a using(user_id)
+ where e.user_id=auth.uid() order by (e.exam=a.enrolled) desc nulls last,e.exam limit 1) end
 $$;
 create or replace view recall.visible_subjects as
  select s.* from recall.subjects s where (select recall.is_owner()) or exists
@@ -384,11 +392,15 @@ declare owner boolean:=recall.is_owner(); administrator boolean:=recall.is_exam_
 begin
  if auth.uid() is null then raise exception 'Sign in first'; end if;
  return jsonb_build_object('role',case when owner then 'super' when administrator then 'admin' else 'user' end,
- 'active',recall.current_exam(),'requested',(select requested from recall.exam_accounts where user_id=auth.uid()),
+ 'suspended',recall.is_suspended(),'active',recall.current_exam(),'requested',(select requested from recall.exam_accounts where user_id=auth.uid()),
  'exams',coalesce((select jsonb_agg(e order by name) from recall.exams e),'[]'),
- 'assigned',coalesce((select jsonb_agg(exam) from recall.exam_admins where user_id=auth.uid()),'[]'),
+ 'assigned',case when administrator then coalesce((select jsonb_agg(exam) from recall.exam_admins where user_id=auth.uid()),'[]')
+ else coalesce((select jsonb_agg(exam) from recall.learner_exams where user_id=auth.uid()),'[]') end,
  'links',case when owner then coalesce((select jsonb_agg(m) from recall.exam_subjects m),'[]') else '[]'::jsonb end,
- 'accounts',case when owner then coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'email',u.email,'enrolled',a.enrolled,
+ 'accounts',case when owner then coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'email',u.email,'enrolled',a.enrolled,'suspended',coalesce(a.suspended,false),
+ 'approved',exists(select from recall.approved_users where user_id=u.id) and
+ (exists(select from recall.learner_exams where user_id=u.id) or exists(select from recall.exam_admins where user_id=u.id)),
+ 'learnerExams',coalesce((select jsonb_agg(exam) from recall.learner_exams where user_id=u.id),'[]'),
  'requested',a.requested,'adminExams',coalesce((select jsonb_agg(exam) from recall.exam_admins where user_id=u.id),'[]')) order by u.email)
  from auth.users u left join recall.exam_accounts a on a.user_id=u.id where u.id<>auth.uid()),'[]') else '[]'::jsonb end);
 end $$;
@@ -397,28 +409,48 @@ returns void language plpgsql security definer set search_path='' as $$
 declare u uuid:=auth.uid();
 begin
  if u is null then raise exception 'Sign in first'; end if;
+ if recall.is_suspended() then raise exception 'Account suspended'; end if;
  if op='request' then
   if eid is null then raise exception 'Select an exam'; end if;
   insert into recall.exam_accounts(user_id,requested) values(u,eid) on conflict(user_id) do update set requested=excluded.requested;
  elsif op='switch' then
-  if not exists(select from recall.exam_admins where user_id=u and exam=eid) then raise exception 'Exam is outside your assignment'; end if;
-  insert into recall.exam_accounts(user_id,active_admin_exam) values(u,eid) on conflict(user_id) do update set active_admin_exam=excluded.active_admin_exam;
+  perform id from auth.users where id=u for update;
+  if recall.is_exam_admin() and exists(select from recall.exam_admins where user_id=u and exam=eid) then
+   insert into recall.exam_accounts(user_id,active_admin_exam) values(u,eid) on conflict(user_id) do update set active_admin_exam=excluded.active_admin_exam;
+  elsif public.recall_access() and exists(select from recall.learner_exams where user_id=u and exam=eid) then
+   update recall.exam_accounts set enrolled=eid where user_id=u;
+  else raise exception 'Exam is outside your assignment'; end if;
  else
   if not recall.is_owner() then raise exception 'Super admin required'; end if;
   if op='create' then
    insert into recall.exams(name) values(trim(label));
+  elsif op in ('link','unlink') then
+   perform id from recall.exams where id=eid for update;
+   if not found then raise exception 'Unknown exam'; end if;
+   if op='link' then insert into recall.exam_subjects values(eid,target) on conflict do nothing;
+   else delete from recall.exam_subjects where exam=eid and subject=target; end if;
+  elsif op in ('suspend','restore') then
+   if target=u then raise exception 'Super admin has global access'; end if;
+   perform id from auth.users where id=target for update;
+   insert into recall.exam_accounts(user_id,suspended) values(target,op='suspend') on conflict(user_id) do update set suspended=excluded.suspended;
   elsif op='subjects' then
    perform id from recall.exams where id=eid for update;
    if not found then raise exception 'Unknown exam'; end if;
    delete from recall.exam_subjects where exam=eid;
    insert into recall.exam_subjects select eid,s from (select distinct unnest(ids) s) t;
-  elsif op='access' then
+  elsif op in ('access','learners') then
    if target=u then raise exception 'Super admin has global access'; end if;
    perform id from auth.users where id=target for update;
    if not found then raise exception 'Unknown account'; end if;
    if eid is not null and coalesce(cardinality(ids),0)>0 then raise exception 'Choose learner or exam admin access'; end if;
    delete from recall.exam_admins where user_id=target;
-   insert into recall.exam_admins select target,e from (select distinct unnest(ids) e) t;
+   delete from recall.learner_exams where user_id=target;
+   if op='learners' then
+    if coalesce(cardinality(ids),0)=0 then raise exception 'Select an exam'; end if;
+    insert into recall.learner_exams select target,e from (select distinct unnest(ids) e) t;
+    select exam into eid from recall.learner_exams where user_id=target order by (exam=(select enrolled from recall.exam_accounts where user_id=target)) desc nulls last,exam limit 1;
+   elsif eid is not null then insert into recall.learner_exams values(target,eid);
+   else insert into recall.exam_admins select target,e from (select distinct unnest(ids) e) t; end if;
    insert into recall.exam_accounts(user_id,enrolled) values(target,eid) on conflict(user_id) do update
     set enrolled=excluded.enrolled,requested=null,active_admin_exam=null;
    if eid is not null or coalesce(cardinality(ids),0)>0 then insert into recall.approved_users values(target) on conflict do nothing;
@@ -428,5 +460,45 @@ begin
 end $$;
 revoke all on function public.recall_exam_state(),public.recall_exam_update(text,uuid,uuid,uuid[],text) from public,anon;
 grant execute on function public.recall_exam_state(),public.recall_exam_update(text,uuid,uuid,uuid[],text) to authenticated;
+
+create or replace function public.recall_catalogue(op text,kind text,sources uuid[],dest uuid,topic_name text default null)
+returns void language plpgsql security definer set search_path='' as $$
+declare source_id uuid; destination_subject uuid; topic uuid; tbl text; found_count int;
+begin
+ if not recall.is_owner() then raise exception 'Super admin required'; end if;
+ lock table recall.subjects,recall.chapters,recall.decks,recall.questions in share row exclusive mode;
+ tbl:=case kind when 'subject' then 'subjects' when 'chapter' then 'chapters' when 'deck' then 'decks' end;
+ if tbl is null or coalesce(cardinality(sources),0)=0 then raise exception 'Select catalogue items'; end if;
+ execute format('select count(*) from recall.%I where id=any($1)',tbl) into found_count using sources;
+ if found_count<>cardinality(sources) then raise exception 'Selection has changed. Refresh the catalogue.'; end if;
+ if op='merge' then
+  execute format('select count(*) from recall.%I where id=$1',tbl) into found_count using dest;
+  if found_count<>1 then raise exception 'Choose a destination'; end if;
+  foreach source_id in array sources loop
+   if source_id<>dest then perform recall.merge_node(kind,source_id,dest); end if;
+  end loop;
+ elsif op='move' and kind='chapter' then
+  select id into strict destination_subject from recall.subjects where id=dest;
+  update recall.chapters set subject=dest where id=any(sources);
+ elsif op='move' and kind='deck' then
+  if topic_name is null then select id,subject into strict topic,destination_subject from recall.chapters where id=dest;
+  else
+   if nullif(trim(topic_name),'') is null then raise exception 'Enter a topic name'; end if;
+   insert into recall.chapters(subject,name) values(dest,trim(topic_name)) on conflict(subject,name) do update set name=excluded.name returning id,subject into topic,destination_subject;
+  end if;
+  update recall.decks set chapter=topic where id=any(sources);
+  update recall.questions set chapter=topic where deck=any(sources);
+ else raise exception 'Invalid catalogue action'; end if;
+ if kind in ('chapter','deck') then
+  if exists(select from recall.questions q join recall.chapters c on c.id=q.chapter where q.exam is not null
+   and (case when op='merge' then (kind='deck' and q.deck=dest) or (kind='chapter' and q.chapter=dest)
+        else (kind='deck' and q.deck=any(sources)) or (kind='chapter' and q.chapter=any(sources)) end)
+   and not exists(select from recall.exam_subjects m where m.subject=c.subject and m.exam=q.exam)) then
+   raise exception 'Map the destination subject to the exams used by these questions first'; end if;
+ end if;
+exception when unique_violation then raise exception 'A name or question already exists in the destination. The entire change was rolled back.';
+end $$;
+revoke all on function public.recall_catalogue(text,text,uuid[],uuid,text) from public,anon;
+grant execute on function public.recall_catalogue(text,text,uuid[],uuid,text) to authenticated;
 
 commit;

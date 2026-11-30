@@ -83,26 +83,6 @@ function modal(title, body) {
     body;
   if (!dlg.open) dlg.showModal();
 }
-function reportList() {
-  return (
-    '<section class="panel"><h2>Question reports</h2>' +
-    (studyTools.reports.length
-      ? studyTools.reports
-          .map(
-            (r) =>
-              '<button class="qrow" data-edit-report="' +
-              esc(r.id) +
-              '"><span><strong>' +
-              esc(r.note) +
-              "</strong><small>" +
-              math(r.prompt) +
-              "</small></span></button>",
-          )
-          .join("")
-      : '<p class="muted">No open reports.</p>') +
-    "</section>"
-  );
-}
 async function openReport(id, flagged = false) {
   const r = flagged ? null : studyTools.reports.find((x) => x.id === id);
   const q = await rpc("reference", { qid: flagged ? id : r.qid });

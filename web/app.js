@@ -102,6 +102,8 @@ function nav(p, ic) {
   );
 }
 function render() {
+  const columns=Array.from(document.querySelectorAll("[data-scroll-kind]"),el=>[el.dataset.scrollKind,el.scrollTop]);
+  document.body.classList.toggle("admin-workspace",page==="Admin" && !session);
   document.body.classList.toggle(
     "reading",
     Boolean(session || (page === "Quiz" && quiz && !quiz.finished)),
@@ -142,12 +144,18 @@ function render() {
             : page === "Insights"
               ? insights()
               : dashboard();
+  if (!session && page!=="Admin" && !(page==="Quiz" && quiz && !quiz.finished))
+    $("#main").insertAdjacentHTML("afterbegin",examBanner());
+  for(const [kind,position] of columns){
+    const el=document.querySelector('[data-scroll-kind="'+kind+'"]');
+    if(el)el.scrollTop=position;
+  }
   showQuestionPage();
 }
 function dashboard() {
   const m = metrics(), fresh = m.total - m.seen, due = m.ready - fresh;
   return (
-    examBanner() + '<div class="intro"><h1>Today</h1><small>' +
+    '<div class="intro"><h1>Today</h1><small>' +
     esc(
       new Date().toLocaleDateString(undefined, {
         weekday: "short",
@@ -322,18 +330,7 @@ function admin() {
       .join("") +
     "</datalist>";
   return (
-    '<div class="intro"><h1>Question bank</h1><span class="chip">Administrator</span></div><div class="panel"><label class="field">Add to question bank<select id="mode">' +
-    heros.filter(x => examState.role === "super" || x !== "Subject")
-      .map(
-        (x) =>
-          "<option " +
-          (x === adminMode ? "selected" : "") +
-          ">" +
-          x +
-          "</option>",
-      )
-      .join("") +
-    "</select></label>" +
+    '<div class="panel task-panel">' +
     (n >= 3 && examState.role === "super" ? '<label class="field">Question audience<select id="question-audience"><option value="">All exams mapped to the subject</option>' +
       examOptions(examState.exams, questionAudience) + '</select></label>' : "") +
     (n === 4
@@ -453,7 +450,12 @@ document.addEventListener("click", (e) => {
   }
   run(async () => {
     if (await adminClick(b) || await loopClick(b)) return;
-    if (b.dataset.path) return openPath(b.dataset.path);
+    if (b.dataset.path) {
+      if (b.dataset.path.startsWith("Admin/")) {
+        await Promise.all([refresh(),refreshTools(),rpc("exam_state").then(v=>examState=v)]);
+      }
+      return openPath(b.dataset.path);
+    }
     if (b.dataset.practice) return start(b.dataset.practice, b.dataset.id);
     if (b.dataset.action === "end") {
       await refresh();

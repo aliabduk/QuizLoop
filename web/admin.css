@@ -1,0 +1,45 @@
+.admin-launch,.catalogue-board,.mapping-board{display:grid;gap:1rem}
+.admin-launch{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));margin-top:1.25rem}
+.work-card,.node-card,.exam-card,.person-card,.subject-shelf,.node-column{background:#fff;border:1px solid #d5e0d9;border-radius:14px}
+.work-card{display:flex;align-items:center;gap:.8rem;text-align:left;padding:20px 16px;min-height:86px;color:#183c35;font-size:1rem}
+.work-card:hover,.destination:hover,.node-name:hover{background:#f0f7f1}
+.work-card .chev{margin-left:auto}
+.catalogue-board{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:.7rem}
+.node-column,.subject-shelf{background:#f0f4ef;padding:.75rem}
+.node-column header,.exam-card header,.selection-bar,.node-title,.person-card,.node-actions,.subject-tags{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.node-column header,.exam-card header{justify-content:space-between;margin-bottom:.65rem}
+.node-column h2,.subject-shelf h2,.exam-card h3,.person-card h3{font-size:1rem;margin:0;overflow-wrap:anywhere}
+.node-column small{color:#61716a;font-size:.78em}
+.node-card,.exam-card,.person-card{padding:.85rem;margin-bottom:.55rem;overflow-wrap:anywhere}
+.node-card.chosen{border-color:#477867;box-shadow:inset 3px 0 #477867}
+.node-actions{margin-top:.5rem}
+.node-title{font-weight:650;align-items:flex-start}
+.node-title input[type=checkbox]{width:18px;height:18px;accent-color:#235d48;flex-shrink:0}
+.node-name{font:inherit;text-align:left;flex:1;min-width:0;padding:.25rem;background:none}
+.mini,.tag-remove{background:#f2f5f1;color:#255744;padding:.4rem .55rem;border-radius:7px;line-height:1.3}
+.mini:hover,.tag-remove:hover{background:#e3ede4}
+.mini[data-node-action=delete]{color:#884a43}
+.selection-bar{margin:1rem 0;font-size:.88rem}
+.mapping-board{grid-template-columns:minmax(145px,1fr) minmax(0,2.3fr);align-items:start}
+.subject-token,.destination{width:100%;background:white;text-align:left;border:1px solid #ccd9ce;border-radius:8px;padding:.65rem;margin:.25rem 0;overflow-wrap:anywhere}
+[draggable=true]{cursor:grab}
+.drag-over{outline:3px solid #37725d;outline-offset:1px}
+.subject-tags>span,.status{border-radius:8px;background:#e6f1e7;padding:.32rem .55rem;font-size:.82rem}
+.tag-remove{padding:.1rem .4rem;margin-left:.3rem}
+.person-card>div:first-child{flex:1 1 220px}
+.person-card p{margin:.35rem 0;color:#4b6055}
+.person-card .node-actions{margin:0}
+.status.suspended{background:#f5dddd}.status.pending{background:#f8edd2}
+.destination-list{max-height:48vh;overflow:auto}
+.task-panel{max-width:850px}
+[hidden]{display:none!important}
+@media(max-width:800px){.catalogue-board{grid-template-columns:1fr}.mapping-board{grid-template-columns:1fr}.mini,.tag-remove{min-height:36px}.node-column header{position:static}}
+.admin-workspace .wrap{max-width:1540px;width:100%;margin-left:auto;margin-right:auto}
+.work-nav{display:flex;gap:.35rem;flex-wrap:wrap;border-bottom:1px solid #d6e0d7;margin:0 0 1.4rem;padding:0 0 .6rem}
+.work-nav button{display:inline-flex;align-items:center;gap:.45rem;padding:.55rem .8rem;border-radius:.5rem;background:transparent;color:#384c42}
+.work-nav button[aria-current=page]{background:#dcece0;color:#194c38;font-weight:680}
+.column-search{width:100%;margin-bottom:.7rem;background:#fff;min-height:36px}
+@media(min-width:801px){.card-list{max-height:clamp(280px,58vh,780px);overflow:auto;scrollbar-gutter:stable}.subject-shelf{position:sticky;top:1rem;max-height:74vh;overflow:auto}.admin-launch{grid-template-columns:repeat(3,minmax(0,1fr))}.person-card{display:grid;grid-template-columns:minmax(0,1fr) 7rem 11rem}.person-card .node-actions{justify-content:flex-end}}
+@media(max-width:680px){.work-nav{overflow-x:auto;flex-wrap:nowrap}.work-nav button{white-space:nowrap}.exam-context select{min-height:46px;width:100%;font-size:16px}.reading .choices .option{width:100%;min-height:56px;text-align:left}.reading .qtools button,.reading [data-step],.reading [data-action=next],.reading [data-finish-quiz]{min-height:48px}.reading .q,.reading .option{overflow-wrap:anywhere}.reading .katex-display{overflow-x:auto}.exam-context{width:100%}}
+.report-note{display:flex;justify-content:space-between;align-items:center;gap:1rem;border-top:1px solid #dfe7df;padding:.65rem 0}
+.report-note button{flex-shrink:0}
