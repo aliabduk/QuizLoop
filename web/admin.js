@@ -1,11 +1,11 @@
 const sections = [
-  ["catalogue","Catalogue","layers"],["questions","Add question","book"],["import","Excel upload","matrix"],
+  ["catalogue","Catalogue","layers"],["questions","Add question","book"],["import","Excel import & export","matrix"],
   ["review","Review queue","check"],["users","Users","user"],["exams","Exams","calendar"]
 ];
-let browseSubject="", browseChapter="", pendingNodes=null;
-const selectedDecks=new Set();
-const columnFilters={subject:"",chapter:"",deck:""};
-const noun=k=>k==="chapter"?"topic":k;
+let browseSubject="", pendingNodes=null;
+const selectedChapters=new Set();
+const columnFilters={subject:"",chapter:""};
+const noun=k=>k;
 const nodes=k=>data[k+"s"];
 const node=(k,id)=>nodes(k).find(x=>x.id===id);
 function uiButton(label,attrs,style="outline") {
@@ -46,7 +46,7 @@ function namePath(kind,id) {
   const x=node(kind,id);
   if(!x) return "";
   if(kind==="subject") return x.name;
-  return namePath(kind==="deck"?"chapter":"subject",kind==="deck"?x.chapter:x.subject)+" / "+x.name;
+  return namePath("subject",x.subject)+" / "+x.name;
 }
 function nodeAction(kind,id,op,label) {
   return uiButton(label,'data-node-action="'+op+'" data-kind="'+kind+'" data-id="'+esc(id)+'"',"mini");
@@ -56,54 +56,48 @@ function catalogueEditor() {
   const subject=node("subject",browseSubject)||data.subjects[0];
   browseSubject=subject?.id||"";
   const chapters=data.chapters.filter(c=>c.subject===browseSubject);
-  const chapter=chapters.find(c=>c.id===browseChapter)||chapters[0];
-  browseChapter=chapter?.id||"";
-  const decks=data.decks.filter(d=>d.chapter===browseChapter);
-  for(const id of selectedDecks) if(!node("deck",id)) selectedDecks.delete(id);
+  for(const id of selectedChapters) if(!node("chapter",id)) selectedChapters.delete(id);
   function column(kind,items,title,canAdd){
     return '<section class="node-column"><header><h2>'+title+' <small>'+items.length+'</small></h2>'+
       (canAdd?nodeAction(kind,"","add","+ Add"):"")+'</header><input type="search" class="column-search" placeholder="Find '+title.toLowerCase()+'" aria-label="Find '+title.toLowerCase()+'" data-column-filter="'+kind+'" value="'+esc(columnFilters[kind])+'"><div class="card-list" data-scroll-kind="'+kind+'">'+items.map(x=>{
-        const active=x.id===browseSubject || x.id===browseChapter;
-        const contents=kind==="deck"?esc(x.name):uiButton(x.name,'data-browse="'+kind+'" data-id="'+esc(x.id)+'"',"node-name");
+        const active=x.id===browseSubject ;
+        const contents=kind==="chapter"?uiButton(x.name,'data-path="'+route("chapter",x.id)+'"',"node-name"):uiButton(x.name,'data-browse="'+kind+'" data-id="'+esc(x.id)+'"',"node-name");
         return '<article class="node-card'+(active?' chosen':'')+'" data-node="'+kind+'" data-id="'+esc(x.id)+'"'+
           (x.name.toLowerCase().includes(columnFilters[kind].toLowerCase())?'':' hidden')+(owner && kind!=="subject"?' draggable="true"':'')+'><div class="node-title">'+
-          (owner && kind==="deck"?'<input type="checkbox" aria-label="Select '+esc(x.name)+' for merge" data-select-deck="'+esc(x.id)+'" '+(selectedDecks.has(x.id)?"checked":"")+'>':'')+
+          (owner && kind==="chapter"?'<input type="checkbox" aria-label="Select '+esc(x.name)+' for merge" data-select-chapter="'+esc(x.id)+'" '+(selectedChapters.has(x.id)?"checked":"")+'>':'')+
           contents+'</div>'+(owner?'<div class="node-actions">'+nodeAction(kind,x.id,"rename","Edit")+
           (kind!=="subject"?nodeAction(kind,x.id,"move","Move"):"")+nodeAction(kind,x.id,"merge","Merge")+
           nodeAction(kind,x.id,"delete","Delete")+'</div>':'')+'</article>';
       }).join("")+(items.length?'':'<p class="muted">No '+title.toLowerCase()+' here.</p>')+'</div></section>';
   }
-  return (owner?'<div class="selection-bar"><span>'+selectedDecks.size+' decks selected</span>'+
-    uiButton("Merge selected",'data-bulk-merge '+(selectedDecks.size<2?"disabled":""))+
-    (selectedDecks.size?uiButton("Clear",'data-clear-selection',"mini"):"")+'</div>':'')+
-    '<div class="catalogue-board">'+column("subject",data.subjects,"Subjects",owner)+column("chapter",chapters,"Topics",!!subject)+
-    column("deck",decks,"Decks",!!chapter)+'</div>';
+  return (owner?'<div class="selection-bar"><span>'+selectedChapters.size+' chapters selected</span>'+
+    uiButton("Merge selected",'data-bulk-merge '+(selectedChapters.size<2?"disabled":""))+
+    (selectedChapters.size?uiButton("Clear",'data-clear-selection',"mini"):"")+'</div>':'')+
+    '<div class="catalogue-board">'+column("subject",data.subjects,"Subjects",owner)+column("chapter",chapters,"Chapters",!!subject)+'</div>';
 }
-function destinationChoices(mode,kind,sources,within="") {
+function destinationChoices(mode,kind,sources) {
   pendingNodes={mode,kind,sources};
-  const target=mode==="merge"?kind:kind==="chapter"?"subject":"chapter";
+  const target=mode==="merge"?kind:"subject";
   const choices=nodes(target).filter(x=>{
-    if(within && x.subject!==within)return false;
     if(mode==="merge")return sources.length>1?sources.includes(x.id):!sources.includes(x.id);
-    return x.id!==(kind==="deck"?node(kind,sources[0]).chapter:node(kind,sources[0]).subject);
+    return x.id!==(node(kind,sources[0]).subject);
   });
   const rows=choices.map(x=>uiButton(namePath(target,x.id),'data-destination="'+esc(x.id)+'" data-filter-item',"destination")).join("");
-  const create=mode==="move" && kind==="deck" && within?'<form id="move-new-topic"><input type="hidden" name="subject" value="'+esc(within)+'"><label class="field">New topic in '+esc(subjectBy(within).name)+'<input required name="name"></label><button class="outline">Create topic and move deck</button></form>':"";
   modal(mode==="merge"?"Choose the "+noun(kind)+" to keep":"Choose destination "+noun(target),
     '<input type="search" class="findstudy" data-admin-filter aria-label="Filter destinations" placeholder="Find destination">'+
-    '<div class="destination-list">'+(rows || '<p>No matching destinations.</p>')+'</div>'+create);
+    '<div class="destination-list">'+(rows || '<p>No matching destinations.</p>')+'</div>');
 }
-async function applyCatalogue(mode,kind,sources,dest,topicName=null) {
-  const target=mode==="merge"?kind:kind==="chapter" || topicName?"subject":"chapter";
-  const label=topicName?namePath(target,dest)+" / "+topicName:namePath(target,dest);
+async function applyCatalogue(mode,kind,sources,dest) {
+  const target=mode==="merge"?kind:"subject";
+  const label=namePath(target,dest);
   const verb=mode==="merge"?"Merge":"Move";
-  if(!confirm(verb+" "+(sources.length===1?namePath(kind,sources[0]):sources.length+" selected decks")+" into "+label+"? Questions and practice history follow the destination. Its exam mappings determine visibility."))return;
-  await rpc("catalogue",{op:mode,kind,sources,dest,topic_name:topicName});
-  selectedDecks.clear();pendingNodes=null;
+  if(!confirm(verb+" "+(sources.length===1?namePath(kind,sources[0]):sources.length+" selected chapters")+" into "+label+"? Questions and practice history follow the destination. Its exam mappings determine visibility."))return;
+  await rpc("catalogue",{op:mode,kind,sources,dest});
+  selectedChapters.clear();pendingNodes=null;
   await reloadAdmin();toast(mode==="merge"?"Merge complete.":"Move complete.");
 }
 function nodeForm(kind,id,op) {
-  const parent=kind==="chapter"?namePath("subject",browseSubject):kind==="deck"?namePath("chapter",browseChapter):"";
+  const parent=kind==="chapter"?namePath("subject",browseSubject):"";
   modal((op==="add"?"Add ":"Edit ")+noun(kind),'<form id="node-form"><input type="hidden" name="kind" value="'+kind+
     '"><input type="hidden" name="src" value="'+esc(id)+'">'+(op==="add" && parent?'<p>'+esc(parent)+'</p>':'')+
     '<label class="field">Name<input required autofocus name="label" value="'+esc(id?node(kind,id).name:"")+'"></label><button class="primary">Save</button></form>');
@@ -115,10 +109,10 @@ async function reloadAdmin(){
 async function adminClick(b) {
   const v=b.dataset;
   if("offset" in v){questionOffset=Number(v.offset);await showQuestionPage();}
-  else if(v.browse){if(v.browse==="subject"){browseSubject=v.id;browseChapter="";}else browseChapter=v.id;render();}
+  else if(v.browse){if(v.browse==="subject"){browseSubject=v.id;}render();}
   else if(v.editFlag)await openReport(v.editFlag,true);
-  else if("bulkMerge" in v)destinationChoices("merge","deck",[...selectedDecks]);
-  else if("clearSelection" in v){selectedDecks.clear();render();}
+  else if("bulkMerge" in v)destinationChoices("merge","chapter",[...selectedChapters]);
+  else if("clearSelection" in v){selectedChapters.clear();render();}
   else if(v.destination && pendingNodes){const {mode,kind,sources}=pendingNodes;await applyCatalogue(mode,kind,sources,v.destination);}
   else if(v.nodeAction==="move" || v.nodeAction==="merge")destinationChoices(v.nodeAction,v.kind,[v.id]);
   else if(v.nodeAction==="rename" || v.nodeAction==="add")nodeForm(v.kind,v.id,v.nodeAction);
@@ -128,26 +122,24 @@ async function adminClick(b) {
       await rpc("manage",{op:"delete",kind,src});await reloadAdmin();
     }
   }else if(v.reset){
-    if(confirm("Reset your review schedule for this deck? Attempt history is kept.")){await rpc("reset",{did:v.reset});await refresh();render();}
+    if(confirm("Reset your review schedule for this chapter? Attempt history is kept.")){await rpc("reset_chapter",{cid:v.reset});await refresh();render();}
   }else if(await accessClick(v))return true;
   else return false;
   return true;
 }
 async function adminSubmit(id,f) {
-  if(id==="move-new-topic"){await applyCatalogue("move","deck",pendingNodes.sources,f.subject,f.name.trim());return true;}
   if(id!=="node-form")return false;
   if(f.src)await rpc("manage",{op:"rename",kind:f.kind,src:f.src,label:f.label});
   else {
     const item={subject:f.kind==="subject"?f.label:subjectBy(browseSubject).name};
-    if(f.kind!=="subject")item.chapter=f.kind==="chapter"?f.label:chapterBy(browseChapter).name;
-    if(f.kind==="deck")item.deck=f.label;
+    if(f.kind==="chapter")item.chapter=f.label;
     await rpc("import",{items:[item]});
   }
   await reloadAdmin();return true;
 }
 document.addEventListener("change",e=>{
-  const id=e.target.dataset.selectDeck;
-  if(id){if(e.target.checked)selectedDecks.add(id);else selectedDecks.delete(id);render();}
+  const id=e.target.dataset.selectChapter;
+  if(id){if(e.target.checked)selectedChapters.add(id);else selectedChapters.delete(id);render();}
 });
 document.addEventListener("input",e=>{
   const kind=e.target.dataset.columnFilter;
@@ -172,7 +164,7 @@ function dropTarget(e){
   if(!dragging)return null;
   if(dragging.kind==="map")return e.target.closest("[data-exam-drop]");
   const t=e.target.closest("[data-node]");
-  return t && (dragging.kind==="deck" && ["chapter","subject"].includes(t.dataset.node) || dragging.kind==="chapter" && t.dataset.node==="subject")?t:null;
+  return t && (dragging.kind==="chapter" && t.dataset.node==="subject")?t:null;
 }
 document.addEventListener("dragover",e=>{const t=dropTarget(e);if(t){e.preventDefault();t.classList.add("drag-over");}});
 document.addEventListener("dragleave",e=>e.target.closest(".drag-over")?.classList.remove("drag-over"));
@@ -182,7 +174,6 @@ document.addEventListener("drop",e=>{
   e.preventDefault();const {kind,id}=dragging;dragging=null;t.classList.remove("drag-over");
   run(async()=>{
     if(kind==="map")await setMapping(t.dataset.examDrop,id,true);
-    else if(kind==="deck" && t.dataset.node==="subject")destinationChoices("move",kind,[id],t.dataset.id);
     else await applyCatalogue("move",kind,[id],t.dataset.id);
   });
 });

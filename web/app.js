@@ -74,7 +74,7 @@ function toast(s) {
 async function rpc(name, args = {}) {
   if (name === "import") {
     const exam = examState.role === "super" ? ($("#question-audience")?.value || null) : examState.active;
-    args = {items:args.items.map(item => ({...item,exam}))};
+    args = {items:args.items.map(item => ({...item,exam:examState.role === "super" && Object.hasOwn(item,"exam") ? item.exam : exam}))};
   }
   let { data: d, error } = await db.rpc("recall_" + name, args);
   if (error) throw Error(error.message);
@@ -86,8 +86,7 @@ async function refresh() {
 function available(q) {
   return !q.due || new Date(q.due) <= new Date();
 }
-const deckBy = (id) => data.decks.find((d) => d.id === id),
-  chapterBy = (id) => data.chapters.find((c) => c.id === id),
+const chapterBy = (id) => data.chapters.find((c) => c.id === id),
   subjectBy = (id) => data.subjects.find((s) => s.id === id);
 function nav(p, ic) {
   return (
@@ -172,7 +171,7 @@ function dashboard() {
     ">" +
     icon("play", 16) +
     (m.ready ? "Start practice" : "All caught up") +
-    '</button></section><div class="sectionhead"><h2>Your subjects</h2></div><input class="findstudy" id="library-search" type="search" aria-label="Search subjects, chapters and decks" placeholder="Search subjects, chapters and decks" value="' +
+    '</button></section><div class="sectionhead"><h2>Your subjects</h2></div><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
     esc(librarySearch) + '"><div id="matches">' + matchingRows() + '</div>' 
   );
 }
@@ -216,7 +215,7 @@ function review() {
     );
   let q = s.card,
     r = s.result,
-    d = deckBy(q.deck) || chapterBy(q.chapter);
+    d = chapterBy(q.chapter);
   return (
     '<div class="narrow"><div class="intro"><h2>' +
     esc(d?.name) +
@@ -302,7 +301,6 @@ async function answer(key) {
 const headers = [
   "Subject",
   "Chapter",
-  "Deck",
   "Question",
   "Option A",
   "Option B",
@@ -318,9 +316,8 @@ const field = (label, name, extra = "") =>
   '" ' +
   extra +
   "></label>";
-const heros = ["Subject", "Chapter", "Deck", "Question", "Excel import"];
 function admin() {
-  const n = heros.indexOf(adminMode);
+  const importing = adminMode === "Excel import";
   const datalist = (id, items) =>
     '<datalist id="' +
     id +
@@ -331,10 +328,10 @@ function admin() {
     "</datalist>";
   return (
     '<div class="panel task-panel">' +
-    (n >= 3 && examState.role === "super" ? '<label class="field">Question audience<select id="question-audience"><option value="">All exams mapped to the subject</option>' +
+    (examState.role === "super" ? '<label class="field">Question audience<select id="question-audience"><option value="">All exams mapped to the subject</option>' +
       examOptions(examState.exams, questionAudience) + '</select></label>' : "") +
-    (n === 4
-      ? '<div class="stack"><p>Use the first worksheet. Enter the correct answer under Option A. Leave Deck blank to add a question directly to the chapter. Options C and D are optional. Up to 1,000 rows per import.</p><button class="outline" data-action="template">Download Excel template</button><label class="field">Select workbook<input type="file" id="workbook" accept=".xlsx"></label><p id="import-info">' +
+    (importing
+      ? '<div class="stack"><p>Enter the correct answer under Option A. Options C and D are optional. An Exam column sets the audience for each row. A blank Exam cell is shared when imported by the super admin.</p><button class="outline" data-action="template">Download Excel template</button><label class="field">Select workbook<input type="file" id="workbook" accept=".xlsx"></label><p id="import-info">' +
         esc(adminMessage) +
         '</p><button class="primary" data-action="import" ' +
         (!importRows.length ? "disabled" : "") +
@@ -343,32 +340,58 @@ function admin() {
         (examState.role === "super" ? field("Subject", "subject", 'list="subjects" required') + datalist("subjects", data.subjects) :
           '<label class="field">Subject<select required name="subject"><option value="">Choose a subject</option>' +
           data.subjects.map(s => '<option>' + esc(s.name) + '</option>').join("") + '</select></label>') +
-        (n > 0
-          ? field("Chapter", "chapter", 'list="chapters" required') +
-            datalist("chapters", data.chapters)
-          : "") +
-        (n > 1
-          ? field(
-              n === 3 ? "Deck (optional)" : "Deck",
-              "deck",
-              n === 3 ? 'list="decknames"' : 'list="decknames" required',
-            ) + datalist("decknames", data.decks)
-          : "") +
-        (n === 3
-          ? '<label class="field">Question<textarea name="prompt" required></textarea></label><p class="muted">Type formulas between $ signs, for example $T/J = G\\theta/L$.</p><div class="grid">' +
+        field("Chapter", "chapter", 'list="chapters" required') +
+        datalist("chapters", []) +
+        '<label class="field">Question<textarea name="prompt" required></textarea></label><p class="muted">Type formulas between $ signs, for example $T/J = G\\theta/L$.</p><div class="grid">' +
             ["A (correct)", "B", "C (optional)", "D (optional)"]
               .map((x, i) =>
                 field("Option " + x, "o" + i, i < 2 ? "required" : ""),
               )
               .join("") +
-            '</div><label class="field">Explanation<textarea name="explanation"></textarea></label><div class="feedback" id="preview">Formula preview</div>'
-          : "") +
+            '</div><label class="field">Explanation<textarea name="explanation"></textarea></label><div class="feedback" id="preview">Formula preview</div>' +
         '<button class="primary">Save ' +
         adminMode.toLowerCase() +
         "</button></form>") +
-    "</div>"
+    "</div>" +
+    (importing && examState.role==="super" ? '<section class="panel task-panel"><h2>Export question bank</h2><p>Includes all subjects, chapters and exam audiences. Option A contains the correct answer.</p><button class="outline" data-action="export-bank">Export all questions (.xlsx)</button><p role="status" id="export-status"></p></section>' : '')
   );
 }
+async function exportBank() {
+  const button=$('[data-action="export-bank"]'), status=$("#export-status");
+  button.disabled=true;
+  let after=null;
+  const questions=[];
+  try {
+    while(true){
+      const batch=await rpc("export_questions",{after_id:after});
+      for(const row of batch) questions.push(row);
+      status.textContent=questions.length+" questions collected.";
+      if(batch.length<500)break;
+      after=batch[batch.length-1].id;
+    }
+    if(!questions.length){status.textContent="The question bank is empty.";return;}
+    questions.sort((a,b)=>a.subject.localeCompare(b.subject)||a.chapter.localeCompare(b.chapter)||
+      a.prompt.localeCompare(b.prompt)||a.id.localeCompare(b.id));
+    const workbook=XLSX.utils.book_new(), perSheet=25000;
+    for(let start=0;start<questions.length;start+=perSheet){
+      const rows=questions.slice(start,start+perSheet).map(q=>{
+        const [a,b,c="",d=""]=q.options;
+        const row=[q.subject,q.chapter,q.prompt,a,b,c,d,q.explanation,q.exam || ""];
+        if(row.some(value=>String(value).length>32767))
+          throw Error("Excel’s cell length limit is exceeded by question "+q.id+".");
+        return row;
+      });
+      const sheet=XLSX.utils.aoa_to_sheet([[...headers,"Exam"],...rows]);
+      sheet["!cols"]=[26,30,80,38,38,38,38,74,30].map(wch=>({wch}));
+      sheet["!autofilter"]={ref:sheet["!ref"]};
+      XLSX.utils.book_append_sheet(workbook,sheet,start?"Questions "+(1+start/perSheet):"Questions");
+    }
+    XLSX.writeFile(workbook,"Quiz_Loop_Questions_"+new Date().toISOString().slice(0,10)+".xlsx",{compression:true});
+    status.textContent=questions.length+" questions exported.";
+  } catch(error){status.textContent="Export failed. "+error.message;throw error;}
+  finally{button.disabled=false;}
+}
+
 function template() {
   let wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(
@@ -378,7 +401,6 @@ function template() {
       [
         "Mechanical Engineering",
         "Mechanics of Solids",
-        "Torsion of shafts",
         "For a uniform circular shaft, which expression gives the angle of twist?",
         "$TL/(GJ)$",
         "$GJ/(TL)$",
@@ -402,12 +424,13 @@ function parseRows(sheet) {
       (x) => String(x).trim().toLowerCase() === h.toLowerCase(),
     ),
   );
-  if ([0, 1, 3, 4, 5].some((i) => cols[i] < 0))
+  if ([0, 1, 2, 3, 4].some((i) => cols[i] < 0))
     throw Error("Missing required headings. Use the Excel template.");
+  const examCol=(head || []).findIndex(v=>String(v).trim().toLowerCase()==="exam");
   let items = [];
   rows.forEach((row, i) => {
     if (!row.some((v) => String(v).trim())) return;
-    let [subject, chapter, deck, prompt, a, b, c, d, explanation] = cols.map(
+    let [subject, chapter, prompt, a, b, c, d, explanation] = cols.map(
         (j) => String(row[j] ?? "").trim(),
       ),
       options = [a, b, c, d].filter(Boolean);
@@ -415,10 +438,17 @@ function parseRows(sheet) {
       throw Error("Row " + (i + 2) + " is missing a required value.");
     if (new Set(options.map((v) => v.toLowerCase())).size !== options.length)
       throw Error("Duplicate options in row " + (i + 2) + ".");
-    items.push({ subject, chapter, deck, prompt, options, explanation });
+    const item={subject,chapter,prompt,options,explanation};
+    if(examCol>=0){
+      const name=String(row[examCol]??"").trim(), exam=examState.exams.find(e=>e.name===name);
+      if(name && (!exam || (examState.role!=="super" && exam.id!==examState.active)))
+        throw Error("Row "+(i+2)+" references an unavailable exam: "+name);
+      item.exam=exam?.id || null;
+    }
+    items.push(item);
   });
-  if (!items.length || items.length > 1000)
-    throw Error("Choose a workbook containing 1–1,000 questions.");
+  if (!items.length)
+    throw Error("This sheet contains no question rows.");
   return items;
 }
 function account() {
@@ -489,18 +519,36 @@ document.addEventListener("click", (e) => {
         localStorage.setItem("recall-muted", sound ? "0" : "1");
         render();
         break;
+      case "export-bank":
+        await exportBank();
+        break;
       case "template":
         template();
         break;
       case "import": {
-        if (!data.chapterQuestions && importRows.some((r) => !r.deck))
-          throw Error(
-            "Run the updated setup.sql to import chapter questions without a deck.",
-          );
-        let n = await rpc("import", { items: importRows });
-        adminMessage =
-          n + " added, " + (importRows.length - n) + " duplicates skipped.";
-        importRows = [];
+        let added=0, processed=0;
+        const total=importRows.length, audience=$("#question-audience"), file=$("#workbook");
+        const target=audience?.value || null;
+        importRows=importRows.map(row=>Object.hasOwn(row,"exam")?row:{...row,exam:target});
+        if(audience)audience.disabled=true;
+        file.disabled=true;
+        try {
+          while(importRows.length) {
+            const batch=importRows.slice(0,500);
+            added+=await rpc("import",{items:batch});
+            processed+=batch.length;
+            importRows.splice(0,batch.length);
+            adminMessage=processed+" of "+total+" processed · "+added+" added · "+(processed-added)+" duplicates skipped.";
+            if($("#import-info")) $("#import-info").textContent=adminMessage;
+          }
+        } catch(error) {
+          adminMessage=processed+" rows processed. "+importRows.length+" rows remain. "+error.message;
+          if($("#import-info")) $("#import-info").textContent=adminMessage;
+          throw error;
+        } finally {
+          if(audience)audience.disabled=false;
+          file.disabled=false;
+        }
         await refresh();
         render();
         break;
@@ -515,6 +563,11 @@ document.addEventListener("click", (e) => {
   });
 });
 document.addEventListener("input", (e) => {
+  if(e.target.matches('#editor [name="subject"]')){
+    const subject=data.subjects.find(x=>x.name===e.target.value.trim());
+    $("#chapters").innerHTML=data.chapters.filter(c=>c.subject===subject?.id)
+      .map(c=>'<option value="'+esc(c.name)+'"></option>').join("");
+  }
   if (e.target.closest("#editor") && $("#preview")) {
     let f = new FormData($("#editor"));
     $("#preview").innerHTML =
@@ -537,20 +590,15 @@ document.addEventListener("change", async (e) => {
     adminMessage = "";
     if (file) {
       try {
-        if (file.size > 5e6)
-          throw Error("Choose a workbook smaller than 5 MB.");
-        let wb = XLSX.read(await file.arrayBuffer(), {
-          type: "array",
-          sheets: 0,
-          sheetRows: 1002,
-        });
-        let sheet = wb.Sheets[wb.SheetNames[0]];
-        if (
-          sheet["!fullref"] &&
-          XLSX.utils.decode_range(sheet["!fullref"]).e.r > 1000
-        )
-          throw Error("Split the worksheet into batches of 1,000 rows.");
-        importRows = parseRows(sheet);
+        const wb=XLSX.read(await file.arrayBuffer(),{type:"array"});
+        const [first,...rest]=wb.SheetNames;
+        const sheets=[first,...rest.filter(name=>/^Questions [2-9]$|^Questions [1-9]\d+$/.test(name))];
+        const parsed=[];
+        for(const name of sheets){
+          try {for(const row of parseRows(wb.Sheets[name])) parsed.push(row);}
+          catch(error){throw Error(name+" · "+error.message);}
+        }
+        importRows=parsed;
         adminMessage =
           importRows.length +
           " valid rows · First question: " +
@@ -582,10 +630,6 @@ document.addEventListener("submit", (e) => {
       }
       location.reload();
     } else if (id === "editor") {
-      if (adminMode === "Question" && !f.deck.trim() && !data.chapterQuestions)
-        throw Error(
-          "Run the updated setup.sql to enable questions without a deck.",
-        );
       let item = {
         ...f,
         options: [f.o0, f.o1, f.o2, f.o3]

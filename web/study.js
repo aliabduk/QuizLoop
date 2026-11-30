@@ -2,10 +2,11 @@ let studyLevel = "root",
   studyId = "",
   librarySearch = "";
 function chapterId(q) {
-  return q.chapter || deckBy(q.deck)?.chapter;
+  return q.chapter;
 }
 function readPath() {
   let [tab, level, id] = location.hash.slice(1).split("/");
+  if (level === "deck") { id = data.legacyDecks?.[id]; level = "chapter"; }
   if (tab === "Subjects") tab = "Dashboard";
   page = [
     "Quiz",
@@ -21,7 +22,7 @@ function readPath() {
   studyId = "";
   if (
     page === "Dashboard" &&
-    { subject: subjectBy, chapter: chapterBy, deck: deckBy }[level]?.(id)
+    { subject: subjectBy, chapter: chapterBy }[level]?.(id)
   ) {
     studyLevel = level;
     studyId = id;
@@ -60,8 +61,8 @@ function bar(m) {
     '"></i><i class="learning" style="flex:' + learning +
     '"></i><i style="flex:' + (m.total-m.seen) + '"></i></span><b>' + m.pct + '%</b></div>';
 }
-function deckCounts(m) {
-  return '<span class="deck-counts"><span class="count-learned">' + m.learned +
+function chapterCounts(m) {
+  return '<span class="chapter-counts"><span class="count-learned">' + m.learned +
     ' learned</span><span class="count-learning">' + (m.seen - m.learned) +
     ' in progress</span><span class="count-new">' + (m.total - m.seen) +
     ' not attempted</span></span>';
@@ -101,14 +102,14 @@ function catalogueRows(level, items) {
               "</strong><small>" +
               detail +
               "</small>" +
-              bar(m) + (level === "deck" ? deckCounts(m) : "") +
+              bar(m) + (level === "chapter" ? chapterCounts(m) : "") +
               '</span><span class="chev" aria-hidden="true">›</span></button>'
             );
           })
           .join("") +
         "</div>"
     : '<p class="panel muted">No ' +
-        { subject: "subjects", chapter: "chapters", deck: "decks" }[level] +
+        { subject: "subjects", chapter: "chapters" }[level] +
         " yet.</p>";
 }
 function back(path, label) {
@@ -126,7 +127,6 @@ function matchingRows() {
   const groups = [
     ["subject", data.subjects],
     ["chapter", data.chapters],
-    ["deck", data.decks],
   ];
   return (
     groups
@@ -136,7 +136,7 @@ function matchingRows() {
         );
         return found.length
           ? '<h2 class="subheading">' +
-              { subject: "Dashboard", chapter: "Chapters", deck: "Decks" }[
+              { subject: "Subjects", chapter: "Chapters" }[
                 type
               ] +
               "</h2>" +
@@ -144,7 +144,7 @@ function matchingRows() {
           : "";
       })
       .join("") ||
-    '<p class="panel muted">No matching subjects, chapters or decks.</p>'
+    '<p class="panel muted">No matching subjects or chapters.</p>'
   );
 }
 document.addEventListener("input", (event) => {
@@ -156,18 +156,13 @@ document.addEventListener("input", (event) => {
 function studyLibrary() {
   const level = studyLevel,
     id = studyId,
-    obj = { subject: subjectBy, chapter: chapterBy, deck: deckBy }[level](id);
-  const parent =
-    level === "deck"
-      ? chapterBy(obj.chapter)
-      : level === "chapter"
-        ? subjectBy(obj.subject)
-        : null;
+    obj = { subject: subjectBy, chapter: chapterBy }[level](id);
+  const parent = level === "chapter" ? subjectBy(obj.subject) : null;
   const m = metrics(level, id);
   let result =
     back(
       parent
-        ? route(level === "deck" ? "chapter" : "subject", parent.id)
+        ? route("subject", parent.id)
         : "Dashboard",
       parent?.name || "Subjects",
     ) +
@@ -176,7 +171,7 @@ function studyLibrary() {
     "</small><h1>" +
     esc(obj.name) +
     "</h1>" +
-    bar(m) + (level === "deck" ? deckCounts(m) : "") +
+    bar(m) + (level === "chapter" ? chapterCounts(m) : "") +
     '<button class="primary" data-practice="' +
     level +
     '" data-id="' +
@@ -198,13 +193,8 @@ function studyLibrary() {
         data.chapters.filter((c) => c.subject === id),
       )
     );
-  const decks =
-    level === "chapter" ? data.decks.filter((d) => d.chapter === id) : [];
-  if (decks.length)
-    result +=
-      '<h2 class="subheading">Decks</h2>' + catalogueRows("deck", decks);
-  if (level === "deck" && m.total && m.seen === m.total)
-    result += '<button class="outline" data-reset="' + esc(id) + '">Reset deck progress</button>';
+  if (m.total && m.seen === m.total)
+    result += '<button class="outline" data-reset="' + esc(id) + '">Reset chapter progress</button>';
   return result + '<h2 class="subheading">Questions</h2><div id="question-page">Loading questions…</div>';
 }
 let questionOffset = 0;

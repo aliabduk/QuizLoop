@@ -62,10 +62,13 @@ create or replace view recall.visible_questions as
 -- The same prompt may be authored independently for different exams.
 drop index if exists recall.recall_unique_question;
 drop index if exists recall.recall_chapter_question;
-create unique index if not exists recall_question_shared_deck on recall.questions(deck,md5(prompt)) where exam is null and deck is not null;
-create unique index if not exists recall_question_shared_chapter on recall.questions(chapter,md5(prompt)) where exam is null and deck is null;
-create unique index if not exists recall_question_exam_deck on recall.questions(exam,deck,md5(prompt)) where exam is not null and deck is not null;
-create unique index if not exists recall_question_exam_chapter on recall.questions(exam,chapter,md5(prompt)) where exam is not null and deck is null;
+-- Retain legacy question IDs (including identical prompts), so attempts, flags and quizzes survive.
+drop index if exists recall.recall_question_shared_deck;
+drop index if exists recall.recall_question_shared_chapter;
+drop index if exists recall.recall_question_exam_deck;
+drop index if exists recall.recall_question_exam_chapter;
+update recall.questions set deck=null where deck is not null;
+create index if not exists recall_chapter_prompt on recall.questions(chapter,md5(prompt));
 create or replace function public.recall_access() returns boolean language sql stable security definer set search_path='' as $$
  select recall.is_owner() or recall.is_exam_admin() or (recall.current_exam() is not null and exists(select from recall.approved_users where user_id=auth.uid()))
 $$;
@@ -83,12 +86,12 @@ begin
  return jsonb_build_object('chapterQuestions',true,'admin',(recall.is_owner() or recall.is_exam_admin()),
  'subjects',coalesce((select jsonb_agg(s order by name) from recall.visible_subjects s),'[]'),
  'chapters',coalesce((select jsonb_agg(c order by name) from recall.visible_chapters c),'[]'),
- 'decks',coalesce((select jsonb_agg(d order by name) from recall.visible_decks d),'[]'),
+ 'legacyDecks',coalesce((select jsonb_object_agg(id,chapter) from recall.visible_decks),'{}'),
  'groups',coalesce((select jsonb_agg(g) from (
- select c.subject,q.chapter,q.deck,count(*) total,count(p.question) seen,count(*) filter(where p.stage=0) missed,
+ select c.subject,q.chapter,count(*) total,count(p.question) seen,count(*) filter(where p.stage=0) missed,
  count(*) filter(where p.stage>=3) learned,count(*) filter(where p.due is null or p.due<=now()) ready
  from recall.visible_questions q join recall.visible_chapters c on c.id=q.chapter
- left join recall.progress p on p.question=q.id and p.user_id=auth.uid() group by c.subject,q.chapter,q.deck) g),'[]'));
+ left join recall.progress p on p.question=q.id and p.user_id=auth.uid() group by c.subject,q.chapter) g),'[]'));
 end $$;
 create or replace function public.recall_page(scope text,item uuid,page_offset int) returns jsonb language plpgsql stable security definer set search_path='' as $$
 begin
@@ -153,13 +156,14 @@ begin
  end if;
  return jsonb_build_object('answer',q.answer,'explanation',q.explanation);
 end $$;
-create or replace function public.recall_reset(did uuid) returns void language plpgsql security definer set search_path='' as $$
+drop function if exists public.recall_reset(uuid);
+create or replace function public.recall_reset_chapter(cid uuid) returns void language plpgsql security definer set search_path='' as $$
 begin
  perform recall.require_access();
  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text,0));
- if not exists(select from recall.visible_questions where deck=did) or exists(select from recall.visible_questions q where deck=did
- and not exists(select from recall.progress p where p.user_id=auth.uid() and p.question=q.id)) then raise exception 'Attempt every question before resetting this deck'; end if;
- delete from recall.progress p using recall.visible_questions q where p.question=q.id and q.deck=did and p.user_id=auth.uid();
+ if not exists(select from recall.visible_questions where chapter=cid) or exists(select from recall.visible_questions q where chapter=cid
+ and not exists(select from recall.progress p where p.user_id=auth.uid() and p.question=q.id)) then raise exception 'Attempt every question before resetting this chapter'; end if;
+ delete from recall.progress p using recall.visible_questions q where p.question=q.id and q.chapter=cid and p.user_id=auth.uid();
 end $$;
 create or replace function public.recall_import(items jsonb) returns integer language plpgsql security definer set search_path='' as $$
 declare owner boolean:=recall.is_owner(); current_id uuid:=recall.current_exam(); shared boolean; r jsonb; sid uuid; cid uuid; did uuid; opts jsonb; keyid text; a jsonb; oid text; added int:=0; countrow int; val text;
@@ -182,12 +186,6 @@ for r in select value from jsonb_array_elements(items) loop
   raise exception 'Map this subject to the selected exam before importing questions'; end if;
  if coalesce(trim(r->>'chapter'),'')='' then continue; end if;
  insert into recall.chapters(subject,name) values(sid,trim(r->>'chapter')) on conflict(subject,name) do update set name=excluded.name returning id into cid;
- did:=null;
- if coalesce(trim(r->>'deck'),'')<>'' then
- if shared and not exists(select from recall.decks where chapter=cid and name=trim(r->>'deck')) then
-  raise exception 'Ask the super admin to create the deck for this shared subject'; end if;
- insert into recall.decks(chapter,name) values(cid,trim(r->>'deck')) on conflict(chapter,name) do update set name=excluded.name returning id into did;
- end if;
  if coalesce(trim(r->>'prompt'),'')='' then continue; end if;
  a:=r->'options';
  if a is null or jsonb_typeof(a)<>'array' or jsonb_array_length(a) not between 2 and 4 then raise exception 'Provide two to four answers'; end if;
@@ -197,7 +195,13 @@ for r in select value from jsonb_array_elements(items) loop
  if coalesce(trim(val),'')='' then raise exception 'Empty option'; end if;
  oid:=gen_random_uuid()::text; keyid:=coalesce(keyid,oid);opts:=opts||jsonb_build_object(oid,trim(val));
  end loop;
- insert into recall.questions(exam,chapter,deck,prompt,choices,answer,explanation) values(case when owner then (r->>'exam')::uuid else current_id end,cid,did,trim(r->>'prompt'),opts,keyid,coalesce(r->>'explanation','')) on conflict do nothing;
+ -- The chapter upsert above serializes imports for this chapter. Keep same-prompt variants.
+ if exists(select from recall.questions q where q.chapter=cid and md5(q.prompt)=md5(trim(r->>'prompt'))
+  and q.prompt=trim(r->>'prompt') and q.exam is not distinct from (case when owner then (r->>'exam')::uuid else current_id end)
+  and q.explanation=coalesce(r->>'explanation','') and q.choices->>q.answer=opts->>keyid
+  and (select array_agg(value order by value) from jsonb_each_text(q.choices))=
+      (select array_agg(value order by value) from jsonb_each_text(opts))) then continue; end if;
+ insert into recall.questions(exam,chapter,prompt,choices,answer,explanation) values(case when owner then (r->>'exam')::uuid else current_id end,cid,trim(r->>'prompt'),opts,keyid,coalesce(r->>'explanation','')) on conflict do nothing;
  get diagnostics countrow=row_count; added:=added+countrow;
 end loop;
 return added;
@@ -353,7 +357,7 @@ begin
  if op='approve' then
   insert into recall.approved_users values(src) on conflict do nothing; return;
  end if;
- relation_name:=case kind when 'subject' then 'subjects' when 'chapter' then 'chapters' when 'deck' then 'decks' when 'question' then 'questions' end;
+ relation_name:=case kind when 'subject' then 'subjects' when 'chapter' then 'chapters' when 'question' then 'questions' end;
  if relation_name is null then raise exception 'Unknown item type'; end if;
  lock table recall.subjects,recall.chapters,recall.decks,recall.questions in share row exclusive mode;
  execute format('select id from recall.%I where id=$1',relation_name) into strict dest_check using src;
@@ -384,8 +388,8 @@ begin
  else raise exception 'Invalid operation'; end if;
 exception when unique_violation then raise exception 'Duplicate name or question prompt in the destination. Resolve the conflict and retry. No changes were made.';
 end $$;
-revoke all on function public.recall_access(),public.recall_manage(text,text,uuid,uuid,text,jsonb),public.recall_page(text,uuid,int),public.recall_next(text,uuid,timestamptz),public.recall_reset(uuid) from public,anon;
-grant execute on function public.recall_access(),public.recall_manage(text,text,uuid,uuid,text,jsonb),public.recall_page(text,uuid,int),public.recall_next(text,uuid,timestamptz),public.recall_reset(uuid) to authenticated;
+revoke all on function public.recall_access(),public.recall_manage(text,text,uuid,uuid,text,jsonb),public.recall_page(text,uuid,int),public.recall_next(text,uuid,timestamptz),public.recall_reset_chapter(uuid) from public,anon;
+grant execute on function public.recall_access(),public.recall_manage(text,text,uuid,uuid,text,jsonb),public.recall_page(text,uuid,int),public.recall_next(text,uuid,timestamptz),public.recall_reset_chapter(uuid) to authenticated;
 
 create or replace function public.recall_exam_state() returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare owner boolean:=recall.is_owner(); administrator boolean:=recall.is_exam_admin();
@@ -467,7 +471,7 @@ declare source_id uuid; destination_subject uuid; topic uuid; tbl text; found_co
 begin
  if not recall.is_owner() then raise exception 'Super admin required'; end if;
  lock table recall.subjects,recall.chapters,recall.decks,recall.questions in share row exclusive mode;
- tbl:=case kind when 'subject' then 'subjects' when 'chapter' then 'chapters' when 'deck' then 'decks' end;
+ tbl:=case kind when 'subject' then 'subjects' when 'chapter' then 'chapters' end;
  if tbl is null or coalesce(cardinality(sources),0)=0 then raise exception 'Select catalogue items'; end if;
  execute format('select count(*) from recall.%I where id=any($1)',tbl) into found_count using sources;
  if found_count<>cardinality(sources) then raise exception 'Selection has changed. Refresh the catalogue.'; end if;
@@ -480,14 +484,6 @@ begin
  elsif op='move' and kind='chapter' then
   select id into strict destination_subject from recall.subjects where id=dest;
   update recall.chapters set subject=dest where id=any(sources);
- elsif op='move' and kind='deck' then
-  if topic_name is null then select id,subject into strict topic,destination_subject from recall.chapters where id=dest;
-  else
-   if nullif(trim(topic_name),'') is null then raise exception 'Enter a topic name'; end if;
-   insert into recall.chapters(subject,name) values(dest,trim(topic_name)) on conflict(subject,name) do update set name=excluded.name returning id,subject into topic,destination_subject;
-  end if;
-  update recall.decks set chapter=topic where id=any(sources);
-  update recall.questions set chapter=topic where deck=any(sources);
  else raise exception 'Invalid catalogue action'; end if;
  if kind in ('chapter','deck') then
   if exists(select from recall.questions q join recall.chapters c on c.id=q.chapter where q.exam is not null
@@ -501,4 +497,18 @@ end $$;
 revoke all on function public.recall_catalogue(text,text,uuid[],uuid,text) from public,anon;
 grant execute on function public.recall_catalogue(text,text,uuid[],uuid,text) to authenticated;
 
+create or replace function public.recall_export_questions(after_id uuid default null) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if not recall.is_owner() then raise exception 'Super admin required'; end if;
+ return coalesce((select jsonb_agg(to_jsonb(rows) order by id) from (
+  select q.id,s.name subject,c.name chapter,q.prompt,q.explanation,e.name exam,
+    jsonb_build_array(q.choices->>q.answer) || coalesce((select jsonb_agg(value order by key)
+     from jsonb_each_text(q.choices) where key<>q.answer),'[]'::jsonb) options
+  from recall.questions q join recall.chapters c on c.id=q.chapter join recall.subjects s on s.id=c.subject
+  left join recall.exams e on e.id=q.exam where after_id is null or q.id>after_id order by q.id limit 500
+ ) rows),'[]'::jsonb);
+end $$;
+revoke all on function public.recall_export_questions(uuid) from public,anon;
+grant execute on function public.recall_export_questions(uuid) to authenticated;
 commit;
