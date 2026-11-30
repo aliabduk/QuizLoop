@@ -150,6 +150,7 @@ function render() {
     const el=document.querySelector('[data-scroll-kind="'+kind+'"]');
     if(el)el.scrollTop=position;
   }
+  watchFigures();
   showQuestionPage();
   loadLearningReport();
 }
@@ -173,7 +174,7 @@ function dashboard() {
     ">" +
     icon("play", 16) +
     (m.ready ? "Start practice" : "All caught up") +
-    '</button></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
+    '</button> <button class="light" data-plan-minutes="10">Short revision plan</button></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
     esc(librarySearch) + '"><div id="matches">' + matchingRows() + '</div>' 
   );
 }
@@ -191,14 +192,14 @@ async function start(level, id) {
 async function loadCard() {
   const s = session, midnight = new Date();
   midnight.setHours(0,0,0,0);
-  const card = await rpc("next", {scope:s.level, item:s.id, day_start:midnight.toISOString()});
+  const card = s.plan ? await plannedCard(s,midnight.toISOString()) : await rpc("next", {scope:s.level, item:s.id, day_start:midnight.toISOString()});
   if (session !== s) return;
   s.card = card;
   s.result = null;
   if (card) {
     s.order = shuffle(Object.keys(card.choices));
     s.token = crypto.randomUUID();
-    s.pending = null;
+    s.pending = null; s.activeMs=0; s.clockStart=document.hidden?null:performance.now();
   }
   render();
   scrollTo(0, 0);
@@ -222,11 +223,11 @@ function review() {
     '<div class="narrow"><div class="intro"><h2>' +
     esc(d?.name) +
     '</h2><button class="outline" data-action="end">End session</button></div><section class="panel"><div class="between"><small>Question ' +
-    (s.idx + 1) +
+    (s.idx + 1) + (s.plan ? " of up to "+s.plan.cards.length+" · "+s.plan.minutes+" min plan" : "") +
     '</small><button class="textbtn" data-action="sound">Sound ' +
     (sound ? "on" : "off") +
     '</button></div><div class="q">' +
-    math(q.prompt) +
+    math(q.prompt) + figureMarkup(q.figure,q.id) +
     '</div><div class="choices">' +
     s.order
       .map(
@@ -253,7 +254,7 @@ function review() {
           ? "Correct"
           : "Incorrect · Correct answer highlighted") +
         "</b><p>" +
-        math(r.explanation) +
+        math(r.explanation) + figureMarkup(r.solution_figure,q.id) +
         '</p></div><button class="primary" data-action="next">Next question' +
         "</button>"
       : "") +
@@ -287,7 +288,9 @@ async function answer(key) {
     } catch {}
   }
   s.pending = key;
-  const r = await rpc("answer", {
+  stopAnswerClock(s);
+  const r = await rpc("timed_answer", {
+    elapsed: Math.round(s.activeMs/1000),
     qid: s.card.id,
     picked: key,
     attempt: s.token,
@@ -350,7 +353,7 @@ function admin() {
                 field("Option " + x, "o" + i, i < 2 ? "required" : ""),
               )
               .join("") +
-            '</div><label class="field">Explanation<textarea name="explanation"></textarea></label><div class="feedback" id="preview">Formula preview</div>' +
+            '</div><label class="field">Explanation<textarea name="explanation"></textarea></label>' + figureFields() + '<div class="feedback" id="preview">Formula preview</div>' +
         '<button class="primary">Save ' +
         adminMode.toLowerCase() +
         "</button></form>") +
@@ -378,16 +381,17 @@ async function exportBank() {
     for(let start=0;start<questions.length;start+=perSheet){
       const rows=questions.slice(start,start+perSheet).map(q=>{
         const [a,b,c="",d=""]=q.options;
-        const row=[q.subject,q.chapter,q.prompt,a,b,c,d,q.explanation,q.exam || ""];
+        const row=[q.subject,q.chapter,q.prompt,a,b,c,d,q.explanation,q.exam || "",q.figure?.key||"",q.figure?.caption||"",q.solution_figure?.key||"",q.solution_figure?.caption||""];
         if(row.some(value=>String(value).length>32767))
           throw Error("Excel’s cell length limit is exceeded by question "+q.id+".");
         return row;
       });
-      const sheet=XLSX.utils.aoa_to_sheet([[...headers,"Exam"],...rows]);
+      const sheet=XLSX.utils.aoa_to_sheet([[...headers,"Exam","Figure key","Figure caption","Solution figure key","Solution figure caption"],...rows]);
       sheet["!cols"]=[26,30,80,38,38,38,38,74,30].map(wch=>({wch}));
       sheet["!autofilter"]={ref:sheet["!ref"]};
       XLSX.utils.book_append_sheet(workbook,sheet,start?"Questions "+(1+start/perSheet):"Questions");
     }
+    await appendExcelFigures(workbook,questions);
     XLSX.writeFile(workbook,"Quiz_Loop_Questions_"+new Date().toISOString().slice(0,10)+".xlsx",{compression:true});
     status.textContent=questions.length+" questions exported.";
   } catch(error){status.textContent="Export failed. "+error.message;throw error;}
@@ -415,7 +419,7 @@ function template() {
   );
   XLSX.writeFile(wb, "Quiz_Loop_Questions.xlsx");
 }
-function parseRows(sheet) {
+function parseRows(sheet,assets) {
   let [head, ...rows] = XLSX.utils.sheet_to_json(sheet, {
     header: 1,
     defval: "",
@@ -441,6 +445,11 @@ function parseRows(sheet) {
     if (new Set(options.map((v) => v.toLowerCase())).size !== options.length)
       throw Error("Duplicate options in row " + (i + 2) + ".");
     const item={subject,chapter,prompt,options,explanation};
+    for(const [slot,prefix] of [["figure","Figure"],["solution_figure","Solution figure"]]){
+      const key=row[head.indexOf(prefix+" key")];if(!key)continue;
+      const asset=assets.get(key);if(!asset)throw Error("Missing figure in row "+(i+2));
+      item[slot]={mime:asset.mime,data:asset.data,caption:String(row[head.indexOf(prefix+" caption")]||"")};
+    }
     if(examCol>=0){
       const name=String(row[examCol]??"").trim(), exam=examState.exams.find(e=>e.name===name);
       if(name && (!exam || (examState.role!=="super" && exam.id!==examState.active)))
@@ -536,7 +545,12 @@ document.addEventListener("click", (e) => {
         file.disabled=true;
         try {
           while(importRows.length) {
-            const batch=importRows.slice(0,500);
+            const batch=[];let bytes=0;
+            for(const row of importRows.slice(0,500)){
+              const size=(row.figure?.data.length||0)+(row.solution_figure?.data.length||0);
+              if(batch.length && bytes+size>3000000)break;
+              bytes+=size;batch.push(row);
+            }
             added+=await rpc("import",{items:batch});
             processed+=batch.length;
             importRows.splice(0,batch.length);
@@ -595,9 +609,9 @@ document.addEventListener("change", async (e) => {
         const wb=XLSX.read(await file.arrayBuffer(),{type:"array"});
         const [first,...rest]=wb.SheetNames;
         const sheets=[first,...rest.filter(name=>/^Questions [2-9]$|^Questions [1-9]\d+$/.test(name))];
-        const parsed=[];
+        const parsed=[],assets=excelAssets(wb);
         for(const name of sheets){
-          try {for(const row of parseRows(wb.Sheets[name])) parsed.push(row);}
+          try {for(const row of parseRows(wb.Sheets[name],assets)) parsed.push(row);}
           catch(error){throw Error(name+" · "+error.message);}
         }
         importRows=parsed;
@@ -633,7 +647,7 @@ document.addEventListener("submit", (e) => {
       location.reload();
     } else if (id === "editor") {
       let item = {
-        ...f,
+        ...f, ...await readFigures(e.target),
         options: [f.o0, f.o1, f.o2, f.o3]
           .map((x) => (x || "").trim())
           .filter(Boolean),

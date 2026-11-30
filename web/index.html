@@ -17,12 +17,13 @@
   </head>
   <body>
     <div id="app"></div>
-    <dialog id="dialog"></dialog>
+    <dialog id="dialog"></dialog><dialog id="figure-view" aria-label="Enlarged figure"><form method="dialog"><button class="outline" type="button" onclick="this.closest('dialog').close()">Close figure</button></form><div><img alt=""></div></dialog>
     <div id="toast" role="status"></div>
     <script src="vendor/katex.js"></script>
     <script src="vendor/supabase.js"></script>
     <script src="vendor/xlsx.js"></script>
     <script src="config.js"></script>
+    <script src="figures.js"></script><script src="planner.js"></script>
     <script src="study.js"></script>
     <script src="loop.js"></script>
     <script src="exams.js"></script>

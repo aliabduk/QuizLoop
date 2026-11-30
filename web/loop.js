@@ -76,15 +76,16 @@ function modal(title, body) {
     '</h2><button class="outline" data-action="close">Close</button></div>' +
     body;
   if (!dlg.open) dlg.showModal();
+  watchFigures();
 }
-async function openReport(id, flagged = false) {
+async function openReport(id, flagged = false, ordinary = false) {
   const r = flagged ? null : studyTools.reports.find((x) => x.id === id);
   const q = await rpc("reference", { qid: flagged ? id : r.qid });
   editing = { r, q };
   modal(
-    flagged ? "Edit flagged question" : "Review report",
+    ordinary ? "Edit question" : flagged ? "Edit flagged question" : "Review report",
     '<p class="feedback">' +
-      esc(r?.note || "Flagged for administrator review") +
+      esc(ordinary ? "Update the question, answer or figures." : r?.note || "Flagged for administrator review") +
       '</p><form id="correct"><label class="field">Question<textarea required name="prompt">' +
       esc(q.prompt) +
       "</textarea></label>" +
@@ -115,7 +116,7 @@ async function openReport(id, flagged = false) {
         .join("") +
       '</select></label><label class="field">Explanation<textarea name="explanation">' +
       esc(q.explanation) +
-      '</textarea></label><button class="primary">Save correction and resolve</button></form><button class="textbtn" data-dismiss-report="' +
+      '</textarea></label>' + figureFields(q) + '<button class="primary">' + (ordinary ? 'Save changes' : 'Save correction and resolve') + '</button></form><button class="textbtn" data-dismiss-report="' +
       esc(id) +
       (flagged ? '" hidden></button><button class="outline" data-delete-question="' + esc(q.id) + '">Delete question</button>' : '">Resolve without editing</button>'),
   );
@@ -193,7 +194,7 @@ function quizView() {
             '<article class="panel stack"><strong>' +
             (i + 1) +
             ". " +
-            math(c.prompt) +
+            math(c.prompt) + figureMarkup(c.figure,c.id,quiz.id) +
             "</strong><p>Your answer · " +
             (quiz.picks[c.id]
               ? math(c.choices[quiz.picks[c.id]])
@@ -201,7 +202,7 @@ function quizView() {
             "</p><p>Correct · " +
             math(c.choices[c.answer]) +
             "</p><small>" +
-            math(c.explanation) +
+            math(c.explanation) + figureMarkup(c.solution_figure,c.id,quiz.id) +
             "</small></article>",
         )
         .join("")
@@ -219,7 +220,7 @@ function quizView() {
     '</small><button class="textbtn" data-nav="Dashboard">Leave quiz</button><strong id="quiz-clock">' +
     clock() +
     '</strong></div><div class="q">' +
-    math(c.prompt) +
+    math(c.prompt) + figureMarkup(c.figure,c.id,quiz.id) +
     '</div><div class="choices">' +
     order
       .map(
@@ -258,7 +259,9 @@ document.addEventListener("change", (e) => {
 });
 async function loopClick(b) {
   const v = b.dataset;
-  if ("moreSaved" in v){savedLimit+=30;$("#saved-results").innerHTML=savedList();}
+  if(v.planMinutes)await previewPlan(Number(v.planMinutes));
+  else if("startPlan" in v)await startPlan();
+  else if ("moreSaved" in v){savedLimit+=30;$("#saved-results").innerHTML=savedList();}
   else if ("inbox" in v){
     const notes=await rpc("notifications",{mark_read:true});
     await refreshTools();render();
@@ -285,11 +288,11 @@ async function loopClick(b) {
     modal(
       "Question reference",
       '<div class="q">' +
-        math(q.prompt) +
+        math(q.prompt) + figureMarkup(q.figure,q.id) +
         "</div><p><b>Correct answer</b></p><p>" +
         math(q.choices[q.answer]) +
         "</p><p>" +
-        math(q.explanation) +
+        math(q.explanation) + figureMarkup(q.solution_figure,q.id) +
         "</p>" +
         questionTools(q.id),
     );
@@ -333,6 +336,7 @@ async function loopClick(b) {
   return true;
 }
 async function loopSubmit(id, form, f) {
+  if(id==="plan-budget"){await previewPlan(Number(f.minutes));return true;}
   if (id === "report-error") {
     await rpc("report", { qid: f.qid, note: f.note });
     await refreshTools();
@@ -347,7 +351,7 @@ async function loopSubmit(id, form, f) {
         choices: Object.fromEntries(
           Object.keys(q.choices).map((k) => [k, f[k]]),
         ),
-        revision: q.revision,
+        revision: q.revision, ...await readFigures(form,q),
     };
     if (r) await rpc("resolve", {rid:r.id, changes});
     else await rpc("manage", {op:"edit",kind:"question",src:q.id,changes});

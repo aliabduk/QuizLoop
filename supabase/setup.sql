@@ -49,6 +49,31 @@ create or replace function recall.current_exam() returns uuid language sql stabl
  else (select e.exam from recall.learner_exams e left join recall.exam_accounts a using(user_id)
  where e.user_id=auth.uid() order by (e.exam=a.enrolled) desc nulls last,e.exam limit 1) end
 $$;
+create table if not exists recall.figures(key text primary key,mime text not null,bytes bytea not null);
+alter table recall.questions add column if not exists figure jsonb, add column if not exists solution_figure jsonb;
+alter table recall.attempts add column if not exists seconds integer;
+create or replace function recall.store_figure(input jsonb,previous jsonb default null) returns jsonb language plpgsql set search_path='' as $$
+declare raw bytea; digest text; mime text:=input->>'mime'; caption text:=trim(coalesce(input->>'caption',''));
+begin
+ if input is null or input='null'::jsonb then return null; end if;
+ if length(caption)>400 then raise exception 'Limit figure captions to 400 characters'; end if;
+ if input->>'data' is null then
+  if previous is null or input->>'key' is distinct from previous->>'key' then raise exception 'Upload the figure file'; end if;
+  digest:=previous->>'key';
+ else
+  if length(input->>'data')>1398104 then raise exception 'Figures must be at most 1 MiB'; end if;
+  raw:=decode(input->>'data','base64');
+  if octet_length(raw) not between 12 and 1048576 or not coalesce(
+   (mime='image/png' and substr(raw,1,8)=decode('89504e470d0a1a0a','hex')) or
+   (mime='image/jpeg' and substr(raw,1,3)=decode('ffd8ff','hex')) or
+   (mime='image/webp' and substr(raw,1,4)=convert_to('RIFF','UTF8') and substr(raw,9,4)=convert_to('WEBP','UTF8')),false)
+   then raise exception 'Choose a PNG, JPEG or WebP figure up to 1 MiB'; end if;
+  digest:=encode(sha256(raw),'hex');
+  insert into recall.figures values(digest,mime,raw) on conflict(key) do nothing;
+ end if;
+ return jsonb_build_object('key',digest,'caption',caption);
+end $$;
+
 create or replace view recall.visible_subjects as
  select s.* from recall.subjects s where (select recall.is_owner()) or exists
  (select from recall.exam_subjects m where m.exam=(select recall.current_exam()) and m.subject=s.id);
@@ -126,14 +151,14 @@ begin
   end if;
   exit when candidate is not null;
  end loop;
- select jsonb_build_object('id',q.id,'prompt',q.prompt,'choices',q.choices,'deck',q.deck,'chapter',q.chapter)
+ select jsonb_build_object('id',q.id,'prompt',q.prompt,'choices',q.choices,'figure',q.figure,'deck',q.deck,'chapter',q.chapter)
  into result from recall.visible_questions q where q.id=candidate;
  return result;
 end $$;
 create or replace function public.recall_card(qid uuid) returns jsonb language plpgsql stable security definer set search_path='' as $$
 begin
  perform recall.require_access();
- return (select jsonb_build_object('id',id,'prompt',prompt,'choices',choices) from recall.visible_questions where id=qid);
+ return (select jsonb_build_object('id',id,'prompt',prompt,'choices',choices,'figure',figure) from recall.visible_questions where id=qid);
 end $$;
 create or replace function public.recall_answer(qid uuid,picked text,attempt uuid) returns jsonb language plpgsql security definer set search_path='' as $$
 declare u uuid:=auth.uid(); q recall.questions; p recall.progress; prior recall.attempts; s int; next_due timestamptz;
@@ -155,7 +180,7 @@ begin
    on conflict(user_id,question) do update set stage=excluded.stage,due=excluded.due;
   insert into recall.attempts(user_id,token,question,choice,correct) values(u,attempt,qid,picked,q.answer=picked);
  end if;
- return jsonb_build_object('answer',q.answer,'explanation',q.explanation);
+ return jsonb_build_object('answer',q.answer,'explanation',q.explanation,'solution_figure',q.solution_figure);
 end $$;
 drop function if exists public.recall_reset(uuid);
 create or replace function public.recall_reset_chapter(cid uuid) returns void language plpgsql security definer set search_path='' as $$
@@ -167,7 +192,7 @@ begin
  delete from recall.progress p using recall.visible_questions q where p.question=q.id and q.chapter=cid and p.user_id=auth.uid();
 end $$;
 create or replace function public.recall_import(items jsonb) returns integer language plpgsql security definer set search_path='' as $$
-declare owner boolean:=recall.is_owner(); current_id uuid:=recall.current_exam(); shared boolean; r jsonb; sid uuid; cid uuid; did uuid; opts jsonb; keyid text; a jsonb; oid text; added int:=0; countrow int; val text;
+declare owner boolean:=recall.is_owner(); current_id uuid:=recall.current_exam(); shared boolean; fig jsonb; solution jsonb; r jsonb; sid uuid; cid uuid; did uuid; opts jsonb; keyid text; a jsonb; oid text; added int:=0; countrow int; val text;
 begin
 if not owner and not recall.is_exam_admin() then raise exception 'Administrator access required'; end if;
 if jsonb_typeof(items)<>'array' or jsonb_array_length(items)>1000 then raise exception 'Use up to 1000 rows per import'; end if;
@@ -196,13 +221,14 @@ for r in select value from jsonb_array_elements(items) loop
  if coalesce(trim(val),'')='' then raise exception 'Empty option'; end if;
  oid:=gen_random_uuid()::text; keyid:=coalesce(keyid,oid);opts:=opts||jsonb_build_object(oid,trim(val));
  end loop;
+ fig:=recall.store_figure(r->'figure'); solution:=recall.store_figure(r->'solution_figure');
  -- The chapter upsert above serializes imports for this chapter. Keep same-prompt variants.
  if exists(select from recall.questions q where q.chapter=cid and md5(q.prompt)=md5(trim(r->>'prompt'))
   and q.prompt=trim(r->>'prompt') and q.exam is not distinct from (case when owner then (r->>'exam')::uuid else current_id end)
-  and q.explanation=coalesce(r->>'explanation','') and q.choices->>q.answer=opts->>keyid
+  and q.figure is not distinct from fig and q.solution_figure is not distinct from solution and q.explanation=coalesce(r->>'explanation','') and q.choices->>q.answer=opts->>keyid
   and (select array_agg(value order by value) from jsonb_each_text(q.choices))=
       (select array_agg(value order by value) from jsonb_each_text(opts))) then continue; end if;
- insert into recall.questions(exam,chapter,prompt,choices,answer,explanation) values(case when owner then (r->>'exam')::uuid else current_id end,cid,trim(r->>'prompt'),opts,keyid,coalesce(r->>'explanation','')) on conflict do nothing;
+ insert into recall.questions(exam,chapter,prompt,choices,answer,explanation,figure,solution_figure) values(case when owner then (r->>'exam')::uuid else current_id end,cid,trim(r->>'prompt'),opts,keyid,coalesce(r->>'explanation',''),fig,solution) on conflict do nothing;
  get diagnostics countrow=row_count; added:=added+countrow;
 end loop;
 return added;
@@ -251,8 +277,8 @@ create table if not exists recall.notifications(id uuid primary key default gen_
 create index if not exists recall_user_notifications on recall.notifications(user_id,created desc);
 create or replace function recall.after_correction() returns trigger language plpgsql set search_path='' as $$
 begin
- if (old.prompt,old.choices,old.answer,old.explanation) is not distinct from
-    (new.prompt,new.choices,new.answer,new.explanation) then return new; end if;
+ if (old.prompt,old.choices,old.answer,old.explanation,old.figure,old.solution_figure) is not distinct from
+    (new.prompt,new.choices,new.answer,new.explanation,new.figure,new.solution_figure) then return new; end if;
  insert into recall.notifications(user_id,question,revision,key_changed)
  select user_id,new.id,new.revision,new.answer<>old.answer from recall.marks where question=new.id and kind='flagged'
  on conflict do nothing;
@@ -276,7 +302,7 @@ begin
  return new;
 end $$;
 drop trigger if exists recall_corrected on recall.questions;
-create trigger recall_corrected after update of prompt,choices,answer,explanation on recall.questions
+create trigger recall_corrected after update of prompt,choices,answer,explanation,figure,solution_figure on recall.questions
  for each row execute function recall.after_correction();
 create or replace function recall.graded_cards(cards jsonb) returns jsonb language sql stable set search_path='' as $$
  select coalesce(jsonb_agg(case when k.answer is null then c else c||jsonb_build_object('answer',k.answer,'regraded',true) end order by pos),'[]')
@@ -347,7 +373,9 @@ if changes is not null then
  if (select array_agg(k order by k) from jsonb_object_keys(opts) k) is distinct from (select array_agg(k order by k) from jsonb_object_keys(q.choices) k)
  or exists(select from jsonb_each_text(opts) where coalesce(trim(value),'')='')
  or (select count(distinct lower(trim(value)))<>count(*) from jsonb_each_text(opts)) then raise exception 'Supply distinct choices for every option';end if;
- update recall.questions set prompt=trim(changes->>'prompt'),choices=opts,answer=changes->>'answer',explanation=coalesce(changes->>'explanation',''),revision=revision+1 where id=q.id;
+ update recall.questions set prompt=trim(changes->>'prompt'),choices=opts,answer=changes->>'answer',explanation=coalesce(changes->>'explanation',''),figure=case when changes?'figure' then recall.store_figure(changes->'figure',q.figure) else q.figure end,
+ solution_figure=case when changes?'solution_figure' then recall.store_figure(changes->'solution_figure',q.solution_figure) else q.solution_figure end,
+ revision=revision+1 where id=q.id;
 end if;
 update recall.reports set resolved=now() where id=rid;
 end $$;
@@ -365,7 +393,7 @@ if op='start' and quiz.id is distinct from run_id then
  if quiz.id is not null and quiz.deadline>t and not quiz.finished then raise exception 'Resume the current quiz first';end if;
  if run_id is null or coalesce(quantity,0) not between 1 and 100 or coalesce(minutes,0) not between 1 and 180 or coalesce(cardinality(subjects),0)=0 then raise exception 'Choose subjects, 1–100 questions and 1–180 minutes';end if;
  select jsonb_agg(to_jsonb(z)-'position'-'subject' order by random()) into bank from (
- select q.id,q.prompt,q.choices,q.answer,q.revision,q.explanation,c.name chapter_name,c.subject,row_number() over(partition by c.subject order by random()) position
+ select q.id,q.prompt,q.choices,q.answer,q.revision,q.explanation,q.figure,q.solution_figure,c.name chapter_name,c.subject,row_number() over(partition by c.subject order by random()) position
  from recall.visible_questions q join recall.visible_chapters c on c.id=q.chapter where c.subject=any(subjects)
  order by position,random() limit quantity) z;
  if coalesce(jsonb_array_length(bank),0)<>quantity then raise exception 'Too few questions in the selected subjects';end if;
@@ -386,7 +414,7 @@ if op='finish' or quiz.deadline<=t then
 end if;
 if quiz.finished then quiz.cards:=recall.graded_cards(quiz.cards);end if;
 return jsonb_build_object('id',quiz.id,'deadline',quiz.deadline,'now',t,'finished',quiz.finished,'picks',quiz.picks,'cards',
- (select jsonb_agg(case when quiz.finished then value else value-'answer'-'explanation' end order by ord) from jsonb_array_elements(quiz.cards) with ordinality a(value,ord)));
+ (select jsonb_agg(case when quiz.finished then value else value-'answer'-'explanation'-'solution_figure' end order by ord) from jsonb_array_elements(quiz.cards) with ordinality a(value,ord)));
 end $$;
 revoke all on function public.recall_tools(),public.recall_mark(uuid,text,boolean),public.recall_report(uuid,text),public.recall_reference(uuid),public.recall_resolve(uuid,jsonb),public.recall_quiz(text,uuid,uuid[],int,int,text,text) from public,anon;
 grant execute on function public.recall_tools(),public.recall_mark(uuid,text,boolean),public.recall_report(uuid,text),public.recall_reference(uuid),public.recall_resolve(uuid,jsonb),public.recall_quiz(text,uuid,uuid[],int,int,text,text) to authenticated;
@@ -446,7 +474,8 @@ begin
    or (select array_agg(k order by k) from jsonb_object_keys(opts) k) is distinct from (select array_agg(k order by k) from jsonb_object_keys(q.choices) k)
    or exists(select from jsonb_each_text(opts) where coalesce(trim(value),'')='')
    or (select count(distinct lower(trim(value)))<>count(*) from jsonb_each_text(opts)) then raise exception 'Supply a prompt, distinct choices and a valid correct option'; end if;
-  update recall.questions set prompt=trim(changes->>'prompt'),choices=opts,answer=changes->>'answer',explanation=coalesce(changes->>'explanation',''),revision=revision+1 where id=src;
+  update recall.questions set prompt=trim(changes->>'prompt'),choices=opts,answer=changes->>'answer',explanation=coalesce(changes->>'explanation',''),figure=case when changes?'figure' then recall.store_figure(changes->'figure',q.figure) else q.figure end,
+ solution_figure=case when changes?'solution_figure' then recall.store_figure(changes->'solution_figure',q.solution_figure) else q.solution_figure end,revision=revision+1 where id=src;
   delete from recall.marks where kind='flagged' and question=src;
  elsif op='delete' then
   select array_agg(b.id) into ids from recall.questions b join recall.chapters c on c.id=b.chapter where case kind
@@ -575,7 +604,7 @@ language plpgsql stable security definer set search_path='' as $$
 begin
  if not recall.is_owner() then raise exception 'Super admin required'; end if;
  return coalesce((select jsonb_agg(to_jsonb(rows) order by id) from (
-  select q.id,s.name subject,c.name chapter,q.prompt,q.explanation,e.name exam,
+  select q.id,s.name subject,c.name chapter,q.prompt,q.explanation,q.figure,q.solution_figure,e.name exam,
     jsonb_build_array(q.choices->>q.answer) || coalesce((select jsonb_agg(value order by key)
      from jsonb_each_text(q.choices) where key<>q.answer),'[]'::jsonb) options
   from recall.questions q join recall.chapters c on c.id=q.chapter join recall.subjects s on s.id=c.subject
@@ -623,5 +652,58 @@ begin
 end $$;
 revoke all on function public.recall_notifications(boolean),public.recall_learning_report(text),public.recall_quiz_history(int) from public,anon;
 grant execute on function public.recall_notifications(boolean),public.recall_learning_report(text),public.recall_quiz_history(int) to authenticated;
+
+create or replace function public.recall_figure(asset text,qid uuid default null,run_id uuid default null) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+begin
+ perform recall.require_access();
+ if not recall.is_owner() and not exists(
+  select from recall.visible_questions q where q.id=qid and (q.figure->>'key'=asset or
+   (q.solution_figure->>'key'=asset and (exists(select from recall.attempts where user_id=auth.uid() and question=qid)
+    or exists(select from recall.marks where user_id=auth.uid() and question=qid)))))
+ and not exists(select from recall.quizzes z cross join lateral jsonb_array_elements(z.cards)c
+  where z.user_id=auth.uid() and z.id=run_id and (z.exam is not distinct from recall.current_exam() or z.started_at is null)
+  and exists(select from recall.visible_questions v where v.id=qid) and c->>'id'=qid::text
+  and (c->'figure'->>'key'=asset or ((z.finished or z.deadline<=now()) and c->'solution_figure'->>'key'=asset))) then
+  raise exception 'Figure unavailable'; end if;
+ return (select jsonb_build_object('mime',mime,'data',replace(encode(bytes,'base64'),chr(10),'')) from recall.figures where key=asset);
+end $$;
+create or replace function public.recall_timed_answer(qid uuid,picked text,attempt uuid,elapsed int) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare result jsonb;
+begin
+ result:=public.recall_answer(qid,picked,attempt);
+ if elapsed between 3 and 600 then update recall.attempts set seconds=elapsed where user_id=auth.uid() and token=attempt and seconds is null;end if;
+ return result;
+end $$;
+create or replace function public.recall_plan(minutes int) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare u uuid:=auth.uid(); pace int; samples int; capacity int; cards jsonb;
+begin
+ perform recall.require_access();
+ if minutes is null or minutes not between 5 and 60 then raise exception 'Choose 5 to 60 minutes';end if;
+ select count(*),round(percentile_cont(0.5) within group(order by seconds))::int into samples,pace from
+ (select a.seconds from recall.attempts a join recall.visible_questions q on q.id=a.question
+ where a.user_id=u and seconds is not null order by at desc limit 40)t;
+ pace:=case when samples<5 then 90 else greatest(25,least(600,pace+15)) end;
+ capacity:=minutes*60/pace;
+ with misses as (
+ select question,count(*) n from recall.attempts where user_id=u and not correct and at>=now()-interval '30 days' group by question
+ ), due as (
+ select q.id,q.chapter,case when coalesce(m.n,0)>=2 then 'repeat' else 'review' end kind,
+ row_number() over(order by (coalesce(m.n,0)>=2) desc,(p.stage=0) desc,p.due,q.id) rn
+ from recall.progress p join recall.visible_questions q on q.id=p.question left join misses m on m.question=q.id
+ where p.user_id=u and p.due<=now() order by rn limit capacity
+ ), fresh as (
+ select q.id,q.chapter,'new'::text kind,row_number() over(order by q.id) rn from recall.visible_questions q where not exists
+ (select from recall.progress p where p.question=q.id and p.user_id=u) order by q.id limit capacity
+ ), mixed as (
+ select id,chapter,kind,rn+((rn-1)/4) position from due union all select id,chapter,kind,rn*5 position from fresh
+ )
+ select coalesce(jsonb_agg(to_jsonb(t)-'position' order by position),'[]') into cards from
+ (select * from mixed order by position limit capacity)t;
+ return jsonb_build_object('cards',cards,'minutes',minutes,'seconds',pace,'samples',samples,'exam',recall.current_exam());
+end $$;
+revoke all on function public.recall_figure(text,uuid,uuid),public.recall_timed_answer(uuid,text,uuid,int),public.recall_plan(int) from public,anon;
+grant execute on function public.recall_figure(text,uuid,uuid),public.recall_timed_answer(uuid,text,uuid,int),public.recall_plan(int) to authenticated;
 
 commit;

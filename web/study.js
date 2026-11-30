@@ -214,7 +214,7 @@ async function showQuestionPage() {
       return '<button class="qrow" data-practice="question" data-id="' + esc(q.id) +
         '" ' + (available(q) ? "" : "disabled") + '><span class="qnumber ' + status.toLowerCase() +
         '" aria-label="' + status + '">' + (offset+i+1) + '</span><span><strong>' + math(q.prompt) +
-        '</strong><small>' + status + '</small></span></button>';
+        '</strong><small>' + status + '</small></span></button>' + (examState.role==='super'?uiButton('Edit question','data-edit-existing="'+esc(q.id)+'"','mini'):'');
     }).join("") || '<p class="muted">No questions here yet.</p>';
     if (offset) el.innerHTML += '<button class="outline" data-offset="' + (offset-40) + '">Previous</button> ';
     if (offset+rows.length < metrics(level,id).total)

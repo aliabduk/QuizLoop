@@ -110,6 +110,7 @@ async function adminClick(b) {
   const v=b.dataset;
   if("offset" in v){questionOffset=Number(v.offset);await showQuestionPage();}
   else if(v.browse){if(v.browse==="subject"){browseSubject=v.id;}render();}
+  else if(v.editExisting)await openReport(v.editExisting,true,true);
   else if(v.editFlag)await openReport(v.editFlag,true);
   else if("bulkMerge" in v)destinationChoices("merge","chapter",[...selectedChapters]);
   else if("clearSelection" in v){selectedChapters.clear();render();}
