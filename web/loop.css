@@ -133,3 +133,5 @@ dialog {
 .count-learned { color:#196237; }
 .count-learning { color:#9a3131; }
 .count-new { color:#515a59; }
+.exam-context { margin:0 0 1rem; }
+#request-exam, #create-exam, #map-subjects, #grant-exams { display:grid; gap:.8rem; }

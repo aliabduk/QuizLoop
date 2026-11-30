@@ -63,6 +63,7 @@ let db,
   busy = false,
   adminMode = "Question",
   importRows = [],
+  questionAudience = "",
   adminMessage = "",
   toastTimer;
 function toast(s) {
@@ -71,6 +72,10 @@ function toast(s) {
   toastTimer = setTimeout(() => ($("#toast").textContent = ""), 4500);
 }
 async function rpc(name, args = {}) {
+  if (name === "import") {
+    const exam = examState.role === "super" ? ($("#question-audience")?.value || null) : examState.active;
+    args = {items:args.items.map(item => ({...item,exam}))};
+  }
   let { data: d, error } = await db.rpc("recall_" + name, args);
   if (error) throw Error(error.message);
   return d;
@@ -142,7 +147,7 @@ function render() {
 function dashboard() {
   const m = metrics(), fresh = m.total - m.seen, due = m.ready - fresh;
   return (
-    '<div class="intro"><h1>Today</h1><small>' +
+    examBanner() + '<div class="intro"><h1>Today</h1><small>' +
     esc(
       new Date().toLocaleDateString(undefined, {
         weekday: "short",
@@ -318,7 +323,7 @@ function admin() {
     "</datalist>";
   return (
     '<div class="intro"><h1>Question bank</h1><span class="chip">Administrator</span></div><div class="panel"><label class="field">Add to question bank<select id="mode">' +
-    heros
+    heros.filter(x => examState.role === "super" || x !== "Subject")
       .map(
         (x) =>
           "<option " +
@@ -329,6 +334,8 @@ function admin() {
       )
       .join("") +
     "</select></label>" +
+    (n >= 3 && examState.role === "super" ? '<label class="field">Question audience<select id="question-audience"><option value="">All exams mapped to the subject</option>' +
+      examOptions(examState.exams, questionAudience) + '</select></label>' : "") +
     (n === 4
       ? '<div class="stack"><p>Use the first worksheet. Enter the correct answer under Option A. Leave Deck blank to add a question directly to the chapter. Options C and D are optional. Up to 1,000 rows per import.</p><button class="outline" data-action="template">Download Excel template</button><label class="field">Select workbook<input type="file" id="workbook" accept=".xlsx"></label><p id="import-info">' +
         esc(adminMessage) +
@@ -336,8 +343,9 @@ function admin() {
         (!importRows.length ? "disabled" : "") +
         ">Import questions</button></div>"
       : '<form id="editor">' +
-        field("Subject", "subject", 'list="subjects" required') +
-        datalist("subjects", data.subjects) +
+        (examState.role === "super" ? field("Subject", "subject", 'list="subjects" required') + datalist("subjects", data.subjects) :
+          '<label class="field">Subject<select required name="subject"><option value="">Choose a subject</option>' +
+          data.subjects.map(s => '<option>' + esc(s.name) + '</option>').join("") + '</select></label>') +
         (n > 0
           ? field("Chapter", "chapter", 'list="chapters" required') +
             datalist("chapters", data.chapters)
@@ -420,7 +428,7 @@ function account() {
   dlg.innerHTML =
     '<div class="between"><h2>My account</h2><button class="outline" data-action="close">Close</button></div><p class="field">' +
     esc(user.email) +
-    '</p><button class="outline" data-action="logout">Sign out</button>';
+    '</p>' + (examState.role === 'user' ? enrollmentForm() : '') + '<button class="outline" data-action="logout">Sign out</button>';
   if (!dlg.open) dlg.showModal();
 }
 async function run(fn) {
@@ -516,6 +524,7 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", async (e) => {
+  if (e.target.id === "question-audience") questionAudience = e.target.value;
   if (e.target.id === "mode") {
     adminMode = e.target.value;
     render();
@@ -557,7 +566,7 @@ document.addEventListener("submit", (e) => {
     id = e.target.id,
     action = e.submitter?.value;
   run(async () => {
-    if (await adminSubmit(id, f) || await loopSubmit(id, e.target, f)) return;
+    if (await examSubmit(id,e.target,f) || await adminSubmit(id, f) || await loopSubmit(id, e.target, f)) return;
     if (id === "auth") {
       let resp =
         action === "signup"
@@ -625,8 +634,9 @@ async function boot() {
     )
       location.reload();
   });
+  examState = await rpc("exam_state");
   if (!await rpc("access")) {
-    app.innerHTML = '<main class="wrap narrow"><section class="panel stack"><h1>Awaiting approval</h1><p>Your account (' + esc(user.email) + ') needs administrator approval before you can practise.</p><button class="primary" onclick="location.reload()">Check approval</button><button class="outline" data-action="logout">Sign out</button></section></main>';
+    app.innerHTML = '<main class="wrap narrow"><section class="panel stack"><h1>Exam enrollment</h1><p>' + esc(user.email) + '</p>' + enrollmentForm() + '<button class="primary" onclick="location.reload()">Check approval</button><button class="outline" data-action="logout">Sign out</button></section></main>';
     return;
   }
   await Promise.all([refresh(), refreshTools(), syncQuiz()]);

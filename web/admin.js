@@ -1,20 +1,20 @@
 let adminTab = "Question bank", manageKind = "deck", manageId = "";
-const adminTabs = ["Question bank", "Flagged questions", "Manage catalogue", "User approvals"];
+const adminTabs = ["Question bank", "Flagged questions", "Manage catalogue", "Exam access", "Exams" ];
 function adminWorkspace() {
-  const tabs = adminTabs.map(tab => '<button data-admin-tab="' + tab + '" aria-pressed="' +
+  const allowed = examState.role === "super" ? adminTabs : ["Question bank"];
+  if (!allowed.includes(adminTab)) adminTab = "Question bank";
+  const tabs = allowed.map(tab => '<button data-admin-tab="' + tab + '" aria-pressed="' +
     (adminTab === tab) + '">' + tab + '</button>').join("");
   let content;
-  if (adminTab === "Question bank") content = admin() + reportList();
+  if (adminTab === "Question bank") content = admin() + (examState.role === "super" ? reportList() : "");
   if (adminTab === "Manage catalogue") content = catalogueEditor();
   if (adminTab === "Flagged questions") content = '<section class="panel"><h2>Flagged questions</h2>' +
     (studyTools.flags.map(q => '<button class="qrow" data-edit-flag="' + esc(q.id) + '"><span><strong>' +
       math(q.prompt) + '</strong><small>' + q.flags + (q.flags === 1 ? ' flag' : ' flags') +
       ' · Review question</small></span></button>').join("") || '<p>No flagged questions.</p>') + '</section>';
-  if (adminTab === "User approvals") content = '<section class="panel"><h2>Pending accounts</h2>' +
-    (studyTools.pending.map(u => '<div class="between approval"><span>' + esc(u.email) +
-      '</span><button class="outline" data-approve="' + esc(u.id) + '">Approve</button></div>').join("") ||
-      '<p>No accounts awaiting approval.</p>') + '</section>';
-  return '<div class="tabs admin-tabs">' + tabs + '</div>' + content;
+  if (adminTab === "Exam access") content = accountManagement();
+  if (adminTab === "Exams") content = examManagement();
+  return examBanner() + '<div class="tabs admin-tabs">' + tabs + '</div>' + content;
 }
 function catalogueEditor() {
   const items = data[manageKind + "s"];
@@ -49,11 +49,12 @@ async function reloadAdmin() {
 async function adminClick(b) {
   const v = b.dataset;
   if ("offset" in v) { questionOffset = Number(v.offset); await showQuestionPage(); }
-  else if (v.adminTab) { await refreshTools(); adminTab = v.adminTab; render(); }
+  else if (v.adminTab) { examState = await rpc("exam_state"); await refreshTools(); adminTab = v.adminTab; render(); }
   else if (v.editFlag) await openReport(v.editFlag,true);
-  else if (v.approve) {
-    await rpc("manage",{op:"approve",kind:"user",src:v.approve});
-    await reloadAdmin();
+  else if (v.revoke) {
+    if (confirm("Clear this account’s exam permissions and pending request?")) {
+      await rpc("exam_update",{op:"access",target:v.revoke}); await reloadExams();
+    }
   } else if (v.deleteQuestion || "deleteNode" in v) {
     const kind = v.deleteQuestion ? "question" : manageKind, src = v.deleteQuestion || manageId;
     const name = v.deleteQuestion ? editing.q.prompt : data[kind+"s"].find(x=>x.id===src).name;
