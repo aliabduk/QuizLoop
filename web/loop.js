@@ -40,41 +40,35 @@ function questionTools(id) {
     '">Report error</button></div>'
   );
 }
-function collectionView() {
-  const qs = studyTools.marks.filter((q) => q.kind === collection);
-  return (
-    '<h1>My collection</h1><div class="tabs">' +
-    ["saved", "flagged"]
-      .map(
-        (k) =>
-          '<button aria-pressed="' +
-          (collection === k) +
-          '" data-collection="' +
-          k +
-          '">' +
-          (k === "saved" ? "Saved" : "Flagged") +
-          "</button>",
-      )
-      .join("") +
-    "</div>" +
-    (qs.length
-      ? qs
-          .map(
-            (q) =>
-              '<button class="qrow" data-reference="' +
-              esc(q.id) +
-              '"><span><strong>' +
-              math(q.prompt) +
-              "</strong><small>" +
-              esc(chapterBy(chapterId(q))?.name) +
-              "</small></span></button>",
-          )
-          .join("")
-      : '<div class="panel muted">Questions you ' +
-        (collection === "saved" ? "save" : "flag") +
-        " during practice will appear here.</div>")
-  );
+let savedSearch="", savedChapter="", savedLimit=30;
+function savedList(){
+  const term=savedSearch.trim().toLowerCase();
+  const rows=studyTools.marks.filter(q=>q.kind===collection && (!savedChapter || q.chapter===savedChapter) &&
+    [q.prompt,chapterBy(q.chapter)?.name,subjectBy(chapterBy(q.chapter)?.subject)?.name].some(x=>x?.toLowerCase().includes(term)));
+  rows.sort((a,b)=>Number(available(b))-Number(available(a)) || a.prompt.localeCompare(b.prompt));
+  if(!rows.length)return '<p class="panel muted">'+(term||savedChapter?'No matching questions.':'Questions you '+(collection==='saved'?'save':'flag')+' during practice will appear here.')+'</p>';
+  return rows.slice(0,savedLimit).map(q=>{
+    const c=chapterBy(q.chapter),status=!q.due?"New":q.stage>=3?"Learned":"In progress";
+    return '<article class="saved-card"><small>'+esc(subjectBy(c?.subject)?.name)+' / '+esc(c?.name)+'</small>'+
+      '<button class="saved-prompt" data-reference="'+esc(q.id)+'">'+math(q.prompt)+'</button><footer><span>'+status+'</span>'+
+      (available(q)?'<button class="mini" data-practice="question" data-id="'+esc(q.id)+'">Practise</button>':'')+
+      '<button class="mini" data-reference="'+esc(q.id)+'">View answer</button><button class="mini" data-mark="'+collection+'" data-id="'+esc(q.id)+'" aria-label="Remove from '+collection+' questions">Remove</button></footer></article>';
+  }).join("")+(rows.length>savedLimit?'<button class="outline" data-more-saved>Show more</button>':'');
 }
+function collectionView() {
+  const markedChapters=new Set(studyTools.marks.filter(m=>m.kind===collection).map(q=>q.chapter));
+  if(!markedChapters.has(savedChapter))savedChapter="";
+  return '<h1>Saved questions</h1><div class="tabs">'+["saved","flagged"].map(k=>
+    '<button data-collection="'+k+'" aria-pressed="'+(collection===k)+'">'+(k==="saved"?"Saved":"Flagged")+' · '+
+    studyTools.marks.filter(m=>m.kind===k).length+'</button>').join("")+'</div>'+
+    '<div class="saved-filters"><input type="search" id="saved-search" aria-label="Search saved questions" placeholder="Search questions" value="'+esc(savedSearch)+'">'+
+    '<select id="saved-chapter" aria-label="Filter by chapter"><option value="">All chapters</option>'+
+    data.chapters.filter(c=>markedChapters.has(c.id)).map(c=>'<option value="'+esc(c.id)+'" '+(savedChapter===c.id?'selected':'')+'>'+esc(subjectBy(c.subject)?.name)+' / '+esc(c.name)+'</option>').join("")+
+    '</select></div><div id="saved-results">'+savedList()+'</div>';
+}
+document.addEventListener("input",e=>{if(e.target.id==="saved-search"){savedSearch=e.target.value;savedLimit=30;$("#saved-results").innerHTML=savedList();}});
+document.addEventListener("change",e=>{if(e.target.id==="saved-chapter"){savedChapter=e.target.value;savedLimit=30;$("#saved-results").innerHTML=savedList();}});
+
 function modal(title, body) {
   dlg.innerHTML =
     '<div class="between"><h2>' +
@@ -161,7 +155,7 @@ setInterval(async () => {
 function quizView() {
   if (!quiz || (quiz.finished && quizSetup))
     return (
-      '<div class="intro"><h1>Timed quiz</h1></div><form class="panel stack narrow" id="new-quiz"><fieldset><legend>Subjects</legend>' +
+      '<div class="intro"><h1>Timed quiz</h1><button class="outline" data-quiz-history="0">History</button></div><form class="panel stack narrow" id="new-quiz"><fieldset><legend>Subjects</legend>' +
       data.subjects
         .map(
           (s) =>
@@ -184,7 +178,7 @@ function quizView() {
     let hits = quiz.cards.filter((c) => quiz.picks[c.id] === c.answer).length,
       n = Object.keys(quiz.picks).length;
     return (
-      '<div class="intro"><h1>Quiz results</h1><button class="primary" data-new-quiz>New quiz</button></div><div class="panel"><h2>' +
+      '<div class="intro"><h1>Quiz results</h1><button class="outline" data-quiz-history="0">History</button><button class="primary" data-new-quiz>New quiz</button></div><div class="panel"><h2>' +
       hits +
       " / " +
       quiz.cards.length +
@@ -264,7 +258,13 @@ document.addEventListener("change", (e) => {
 });
 async function loopClick(b) {
   const v = b.dataset;
-  if (v.mark) {
+  if ("moreSaved" in v){savedLimit+=30;$("#saved-results").innerHTML=savedList();}
+  else if ("inbox" in v){
+    const notes=await rpc("notifications",{mark_read:true});
+    await refreshTools();render();
+    modal("Question corrections",notes.map(n=>'<article class="saved-card"><small>'+new Date(n.created).toLocaleDateString()+' · '+(n.key_changed?'Answer key corrected':'Question updated')+'</small><p>'+math(n.prompt)+'</p><b>Current answer</b><p>'+math(n.answer)+'</p>'+math(n.explanation)+'</article>').join("")||'<p>No corrections to your flagged questions yet.</p>');
+  }else if ("quizHistory" in v)await showQuizHistory(Number(v.quizHistory)||0);
+  else if (v.mark) {
     const enabled = !marked(v.id, v.mark);
     await rpc("mark", { qid: v.id, kind: v.mark, enabled });
     await refreshTools();
@@ -278,7 +278,7 @@ async function loopClick(b) {
         '"><label class="field">What needs correcting?<textarea name="note" required maxlength="1000" placeholder="Describe the error or suggest a correction"></textarea></label><button class="primary">Send report</button></form>',
     );
   else if (v.collection) {
-    collection = v.collection;
+    collection = v.collection;savedLimit=30;savedChapter="";
     render();
   } else if (v.reference) {
     const q = await rpc("reference", { qid: v.reference });
@@ -374,4 +374,15 @@ async function loopSubmit(id, form, f) {
     render();
   } else return false;
   return true;
+}
+async function showQuizHistory(offset){
+  const rows=await rpc("quiz_history",{page_offset:offset});
+  modal("Timed-quiz history",rows.map(r=>{
+    const accuracy=r.answered?Math.round(100*r.correct/r.answered)+"%":"—";
+    return '<article class="saved-card"><small>'+esc(r.exam)+' · '+(r.estimated?'Deadline ':'')+esc(new Date(r.ended).toLocaleString())+'</small>'+(r.regraded?'<small>Updated for a corrected answer key</small>':'')+
+      '<h3>'+r.correct+' / '+r.total+' correct</h3><p>'+accuracy+' accuracy on answered questions · '+(r.total-r.answered)+' unanswered</p>'+
+      r.chapters.map(c=>'<small>'+esc(c.chapter)+' · '+c.correct+' / '+c.total+'</small>').join("")+'</article>';
+  }).join("")+(rows.length?'':'<p>No completed quizzes here.</p>')+
+  (offset?'<button class="outline" data-quiz-history="'+(offset-20)+'">Newer</button> ':'')+
+  (rows.length===20?'<button class="outline" data-quiz-history="'+(offset+20)+'">Older</button>':''));
 }

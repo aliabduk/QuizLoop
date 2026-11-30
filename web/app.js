@@ -10,6 +10,7 @@ const esc = (s) =>
       ],
   );
 const paths = {
+  bell:"M5 17h14l-2-3V9a5 5 0 0 0-10 0v5z M10 20q2 2 4 0",
   layers: "M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5",
   home: "M3 10l9-7 9 7v10h-6v-7H9v7H3z",
   book: "M3 4q6-2 9 2 3-4 9-2v14q-6-2-9 2-3-4-9-2z M12 6v14",
@@ -125,11 +126,11 @@ function render() {
     icon("layers", 18) +
     "</span>Quiz Loop <span>/</span> <strong>" +
     title +
-    '</strong></div><button data-action="account" class="row"><span class="avatar">' +
+    '</strong></div><div class="account-actions"><button data-inbox aria-label="Question corrections, '+(studyTools.unread||0)+' unread" title="Question corrections">' + icon("bell",18) + (studyTools.unread?'<b>'+studyTools.unread+'</b>':'') + '</button><button data-action="account"  class="row"><span class="avatar">' +
     icon("user", 17) +
     "</span>" +
     "My account" +
-    '</button></header><main class="wrap" id="main"></main></div>';
+    '</button></div></header><main class="wrap" id="main"></main></div>';
   $("#main").innerHTML = session
     ? review()
     : page === "Admin" && data.admin
@@ -150,6 +151,7 @@ function render() {
     if(el)el.scrollTop=position;
   }
   showQuestionPage();
+  loadLearningReport();
 }
 function dashboard() {
   const m = metrics(), fresh = m.total - m.seen, due = m.ready - fresh;
@@ -171,7 +173,7 @@ function dashboard() {
     ">" +
     icon("play", 16) +
     (m.ready ? "Start practice" : "All caught up") +
-    '</button></section><div class="sectionhead"><h2>Your subjects</h2></div><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
+    '</button></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
     esc(librarySearch) + '"><div id="matches">' + matchingRows() + '</div>' 
   );
 }
@@ -706,11 +708,11 @@ document.addEventListener("visibilitychange", () => {
     !dlg.open &&
     page === "Dashboard"
   )
-    refresh()
+    Promise.all([refresh(),refreshTools()])
       .then(render)
       .catch((e) => toast(e.message));
 });
 setInterval(() => {
   if (!session && !busy && !dlg.open && page === "Dashboard" && $("#main"))
-    refresh().then(render).catch(e => toast(e.message));
+    Promise.all([refresh(),refreshTools()]).then(render).catch(e => toast(e.message));
 }, 60000);

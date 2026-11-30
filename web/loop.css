@@ -135,3 +135,20 @@ dialog {
 .count-new { color:#515a59; }
 .exam-context { margin:0 0 1rem; }
 #request-exam, #create-exam, #map-subjects, #grant-exams { display:grid; gap:.8rem; }
+.progress-counts{display:inline-flex;gap:12px;font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums;margin:0 0 .6rem}
+.progress-counts .green{color:#216439}.progress-counts .red{color:#943e3e}.progress-counts .grey{color:#58625c}
+.account-actions{gap:.4rem!important}.account-actions [data-inbox]{position:relative;min-width:42px;min-height:42px}
+[data-inbox] b{font-size:.7rem;color:#89382f;background:#ffe9e1;padding:.15rem .3rem;border-radius:8px}
+.saved-filters{display:grid;grid-template-columns:1.3fr 1fr;gap:.6rem;margin-bottom:1rem}
+.saved-card,.revision-row{background:white;border:1px solid #d9e2da;border-radius:12px;padding:1rem;margin:.55rem 0;overflow-wrap:anywhere}
+.saved-card small,.revision-row small,.revision-row strong{display:block}
+.saved-card small,.revision-row small{color:#52645a}
+.saved-prompt{display:block;width:100%;text-align:left;background:transparent;font-size:1.03rem;line-height:1.5;font-weight:620;padding:.6rem 0}
+.saved-card footer,.revision-row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.saved-card footer span{margin-right:auto;font-size:.85rem}.revision-row{justify-content:space-between}
+.study-week{display:grid;grid-template-columns:repeat(7,1fr);gap:.5rem;align-items:end;text-align:center;font-size:.8rem}
+.study-week > div{display:grid;justify-items:center;gap:.25rem}
+.study-week i{display:block;width:68%;background:#51816b;border-radius:4px}
+@media(max-width:680px){.saved-filters{grid-template-columns:1fr}.saved-card button,.saved-filters select,.saved-filters input{min-height:44px}.progress-counts{margin-bottom:.4rem}}
+
+.progress-key{font-size:.8rem;color:#55675e;margin:.2rem 0 .7rem}

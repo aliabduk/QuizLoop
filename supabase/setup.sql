@@ -108,9 +108,10 @@ begin
  preferred:=(array['new','wrong','new','correct','new','wrong','new','new','wrong','new'])[slot];
  -- Usually the preferred bucket provides the card on the first lookup.
  for bucket in select unnest(array[preferred,'review','new']) loop
+  if bucket='new' and scope='revision' then continue; end if;
   if bucket='new' then
    select q.id into candidate from recall.visible_questions q join recall.visible_chapters c on c.id=q.chapter
-   where (scope='all' or (scope='subject' and c.subject=item) or (scope='chapter' and q.chapter=item)
+   where (scope='all' or (scope='subject' and c.subject=item) or (scope in ('chapter','revision') and q.chapter=item)
     or (scope='deck' and q.deck=item) or (scope='question' and q.id=item))
     and not exists(select from recall.progress p where p.user_id=auth.uid() and p.question=q.id)
    order by q.id limit 1;
@@ -119,7 +120,7 @@ begin
    join recall.visible_chapters c on c.id=q.chapter
    where p.user_id=auth.uid() and p.due<=now() and
     (bucket='review' or (bucket='wrong' and p.stage=0) or (bucket='correct' and p.stage>0))
-    and (scope='all' or (scope='subject' and c.subject=item) or (scope='chapter' and q.chapter=item)
+    and (scope='all' or (scope='subject' and c.subject=item) or (scope in ('chapter','revision') and q.chapter=item)
     or (scope='deck' and q.deck=item) or (scope='question' and q.id=item))
    order by p.due,p.question limit 1;
   end if;
@@ -226,12 +227,82 @@ create table if not exists recall.quizzes (
   user_id uuid primary key references auth.users on delete cascade, id uuid not null, deadline timestamptz not null,
   cards jsonb not null, picks jsonb not null default '{}', finished boolean not null default false
 );
+alter table recall.quizzes add column if not exists exam uuid references recall.exams;
+alter table recall.quizzes add column if not exists started_at timestamptz;
+alter table recall.quizzes add column if not exists finished_at timestamptz;
+do $$ begin
+ if exists(select from pg_constraint where conrelid='recall.quizzes'::regclass and contype='p' and cardinality(conkey)=1) then
+  alter table recall.quizzes drop constraint quizzes_pkey, add primary key(user_id,id);
+ end if;
+end $$;
+create index if not exists recall_runs_exam on recall.quizzes(user_id,exam,started_at desc);
+alter table recall.progress add column if not exists cycle_start timestamptz;
+-- Earlier resets have no timestamp. Only the latest recorded streak is certain.
+update recall.progress p set cycle_start=coalesce((select min(at) from (
+ select at from recall.attempts a where a.user_id=p.user_id and a.question=p.question
+ order by at desc,token desc limit greatest(p.stage,1)) recent),now()) where cycle_start is null;
+alter table recall.progress alter column cycle_start set default now();
+create table if not exists recall.key_changes(question uuid not null,
+ revision int,prior_choices jsonb not null,answer text not null,primary key(question,revision));
+create table if not exists recall.notifications(id uuid primary key default gen_random_uuid(),
+ user_id uuid references auth.users on delete cascade,question uuid references recall.questions on delete cascade,
+ revision int not null,key_changed boolean not null,created timestamptz default now(),seen boolean default false,
+ unique(user_id,question,revision));
+create index if not exists recall_user_notifications on recall.notifications(user_id,created desc);
+create or replace function recall.after_correction() returns trigger language plpgsql set search_path='' as $$
+begin
+ if (old.prompt,old.choices,old.answer,old.explanation) is not distinct from
+    (new.prompt,new.choices,new.answer,new.explanation) then return new; end if;
+ insert into recall.notifications(user_id,question,revision,key_changed)
+ select user_id,new.id,new.revision,new.answer<>old.answer from recall.marks where question=new.id and kind='flagged'
+ on conflict do nothing;
+ delete from recall.marks where question=new.id and kind='flagged';
+ if old.answer=new.answer then return new; end if;
+ insert into recall.key_changes values(new.id,new.revision,old.choices,new.answer);
+ with changed as (
+  update recall.attempts set correct=(choice=new.answer) where question=new.id and correct<>(choice=new.answer)
+  returning user_id,at
+ ), affected as (
+  select distinct p.user_id,p.cycle_start from changed a join recall.progress p on p.user_id=a.user_id
+   and p.question=new.id and a.at>=p.cycle_start
+ ), ordered as (
+  select a.user_id,a.at,sum((a.choice<>new.answer)::int) over(partition by a.user_id order by a.at desc,a.token desc) misses
+  from recall.attempts a join affected f on f.user_id=a.user_id and a.at>=f.cycle_start where a.question=new.id
+ ), scores as (
+  select user_id,least(6,count(*) filter(where misses=0))::int stage,max(at) last_at from ordered group by user_id
+ )
+ update recall.progress p set stage=s.stage,due=s.last_at+case when s.stage=0 then interval '10 minutes'
+ else make_interval(days=>(array[1,3,7,14,30,60])[s.stage]) end from scores s where p.user_id=s.user_id and p.question=new.id;
+ return new;
+end $$;
+drop trigger if exists recall_corrected on recall.questions;
+create trigger recall_corrected after update of prompt,choices,answer,explanation on recall.questions
+ for each row execute function recall.after_correction();
+create or replace function recall.graded_cards(cards jsonb) returns jsonb language sql stable set search_path='' as $$
+ select coalesce(jsonb_agg(case when k.answer is null then c else c||jsonb_build_object('answer',k.answer,'regraded',true) end order by pos),'[]')
+ from jsonb_array_elements(cards) with ordinality x(c,pos) left join lateral
+ (select answer from recall.key_changes where question=(c->>'id')::uuid and revision>coalesce((c->>'revision')::int,0)
+ and prior_choices=c->'choices' order by revision desc limit 1) k on true
+$$;
+create or replace function public.recall_notifications(mark_read boolean default false) returns jsonb language plpgsql security definer set search_path='' as $$
+declare result jsonb;
+begin
+ perform recall.require_access();
+ select coalesce(jsonb_agg(r order by created desc),'[]') into result from (
+ select n.id,q.prompt,q.choices->>q.answer answer,q.explanation,n.key_changed,n.created,n.seen
+ from recall.notifications n join recall.visible_questions q on q.id=n.question where n.user_id=auth.uid()
+ order by n.seen,n.created desc limit 50)r;
+ if mark_read then update recall.notifications set seen=true where user_id=auth.uid()
+ and id in(select (value->>'id')::uuid from jsonb_array_elements(result)); end if;
+ return result;
+end $$;
+
 create or replace function public.recall_tools() returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare admin boolean:=recall.is_owner();
 begin
  perform recall.require_access();
- return jsonb_build_object('marks',coalesce((select jsonb_agg(jsonb_build_object('id',m.question,'kind',m.kind,'prompt',q.prompt,'chapter',q.chapter))
- from recall.marks m join recall.visible_questions q on q.id=m.question where m.user_id=auth.uid()),'[]'),
+ return jsonb_build_object('unread',(select count(*) from recall.notifications n join recall.visible_questions q on q.id=n.question where n.user_id=auth.uid() and not n.seen),'marks',coalesce((select jsonb_agg(jsonb_build_object('id',m.question,'kind',m.kind,'prompt',q.prompt,'chapter',q.chapter,'due',p.due,'stage',p.stage))
+ from recall.marks m join recall.visible_questions q on q.id=m.question left join recall.progress p on p.question=q.id and p.user_id=m.user_id where m.user_id=auth.uid()),'[]'),
  'reports',coalesce((select jsonb_agg(jsonb_build_object('id',r.id,'qid',r.question,'note',r.note,'prompt',q.prompt) order by r.created)
  from recall.reports r join recall.visible_questions q on q.id=r.question where admin and r.resolved is null),'[]'),
  'flags',coalesce((select jsonb_agg(f) from (select q.id,q.prompt,count(*) flags from recall.visible_questions q join recall.marks m on m.question=q.id
@@ -286,19 +357,20 @@ declare u uuid:=auth.uid(); quiz recall.quizzes; bank jsonb; card jsonb; t times
 begin
 perform recall.require_access();
 perform pg_advisory_xact_lock(hashtextextended(u::text,0));t:=clock_timestamp();
-select * into quiz from recall.quizzes where user_id=u;
+select * into quiz from recall.quizzes where user_id=u and (exam is not distinct from recall.current_exam() or started_at is null)
+ order by started_at desc nulls last limit 1;
 if not recall.is_owner() and exists(select from jsonb_array_elements(quiz.cards) cardrow where not exists
  (select from recall.visible_questions v where v.id=(cardrow->>'id')::uuid)) then quiz:=null; end if;
 if op='start' and quiz.id is distinct from run_id then
  if quiz.id is not null and quiz.deadline>t and not quiz.finished then raise exception 'Resume the current quiz first';end if;
  if run_id is null or coalesce(quantity,0) not between 1 and 100 or coalesce(minutes,0) not between 1 and 180 or coalesce(cardinality(subjects),0)=0 then raise exception 'Choose subjects, 1–100 questions and 1–180 minutes';end if;
  select jsonb_agg(to_jsonb(z)-'position'-'subject' order by random()) into bank from (
- select q.id,q.prompt,q.choices,q.answer,q.explanation,c.subject,row_number() over(partition by c.subject order by random()) position
+ select q.id,q.prompt,q.choices,q.answer,q.revision,q.explanation,c.name chapter_name,c.subject,row_number() over(partition by c.subject order by random()) position
  from recall.visible_questions q join recall.visible_chapters c on c.id=q.chapter where c.subject=any(subjects)
  order by position,random() limit quantity) z;
  if coalesce(jsonb_array_length(bank),0)<>quantity then raise exception 'Too few questions in the selected subjects';end if;
- insert into recall.quizzes values(u,run_id,t+make_interval(mins=>minutes),bank,'{}',false)
- on conflict(user_id) do update set id=excluded.id,deadline=excluded.deadline,cards=excluded.cards,picks='{}',finished=false returning * into quiz;
+ insert into recall.quizzes(user_id,id,deadline,cards,picks,finished,started_at,exam)
+ values(u,run_id,t+make_interval(mins=>minutes),bank,'{}',false,t,recall.current_exam()) returning * into quiz;
 elsif op not in ('state','start','pick','finish') then raise exception 'Unknown quiz action';
 end if;
 if quiz.id is null then return null;end if;
@@ -307,11 +379,12 @@ if op='pick' and quiz.deadline>t and not quiz.finished then
  select value into strict card from jsonb_array_elements(quiz.cards) where value->>'id'=qid;
  if not coalesce((card->'choices') ? picked,false) then raise exception 'Invalid answer';end if;
  quiz.picks:=quiz.picks||jsonb_build_object(qid,picked);
- update recall.quizzes set picks=quiz.picks where user_id=u;
+ update recall.quizzes set picks=quiz.picks where user_id=u and id=quiz.id;
 end if;
 if op='finish' or quiz.deadline<=t then
- if not quiz.finished then update recall.quizzes set finished=true where user_id=u;end if;quiz.finished:=true;
+ if not quiz.finished then update recall.quizzes set finished=true,finished_at=least(t,deadline) where user_id=u and id=quiz.id;end if;quiz.finished:=true;
 end if;
+if quiz.finished then quiz.cards:=recall.graded_cards(quiz.cards);end if;
 return jsonb_build_object('id',quiz.id,'deadline',quiz.deadline,'now',t,'finished',quiz.finished,'picks',quiz.picks,'cards',
  (select jsonb_agg(case when quiz.finished then value else value-'answer'-'explanation' end order by ord) from jsonb_array_elements(quiz.cards) with ordinality a(value,ord)));
 end $$;
@@ -511,4 +584,44 @@ begin
 end $$;
 revoke all on function public.recall_export_questions(uuid) from public,anon;
 grant execute on function public.recall_export_questions(uuid) to authenticated;
+create or replace function public.recall_quiz_history(page_offset int default 0) returns jsonb language plpgsql stable security definer set search_path='' as $$
+begin
+ perform recall.require_access();
+ return coalesce((select jsonb_agg(to_jsonb(z) order by z.ended desc,z.id) from (
+ select r.id,coalesce(e.name,case when r.started_at is null then 'Earlier quiz' else 'General practice' end) exam,
+ coalesce(r.finished_at,r.deadline) ended,r.finished_at is null and r.started_at is null estimated,
+ jsonb_array_length(r.cards) total,(select count(*) from jsonb_object_keys(r.picks)) answered,
+ exists(select from jsonb_array_elements(g.cards)c where c->>'regraded'='true') regraded,
+ (select count(*) from jsonb_array_elements(g.cards)c where r.picks->>(c->>'id')=c->>'answer') correct,
+ (select jsonb_agg(t order by chapter) from (
+ select coalesce(c->>'chapter_name','Earlier questions') chapter,count(*) total,
+ count(*) filter(where r.picks->>(c->>'id')=c->>'answer') correct from jsonb_array_elements(g.cards)c group by 1)t) chapters
+ from (select * from recall.quizzes where user_id=auth.uid() and (finished or deadline<=now()) and
+ (exam is not distinct from recall.current_exam() or started_at is null) order by coalesce(finished_at,deadline) desc,id
+ limit 20 offset greatest(page_offset,0))r left join recall.exams e on e.id=r.exam
+ cross join lateral(select recall.graded_cards(r.cards) cards)g
+ )z),'[]'::jsonb);
+end $$;
+create or replace function public.recall_learning_report(zone_name text default 'UTC') returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare today date:=(now() at time zone zone_name)::date;
+begin
+ perform recall.require_access();
+ return (with recent as materialized(
+ select a.question,a.correct,a.at,q.chapter,(a.at at time zone zone_name)::date as day,
+ exists(select from recall.attempts prev where prev.user_id=a.user_id and prev.question=a.question and prev.at<a.at) reviewed
+ from recall.attempts a join recall.visible_questions q on q.id=a.question where a.user_id=auth.uid()
+ and a.at>=((today-29)::timestamp at time zone zone_name)
+ ), chapters as (
+ select chapter,count(*) filter(where reviewed) reviews,count(*) filter(where reviewed and correct) hits from recent group by chapter
+ ), repeated as(select chapter,count(*) n from(select chapter,question from recent group by chapter,question having count(*) filter(where not correct)>=2)x group by chapter)
+ select jsonb_build_object('days',coalesce((select jsonb_agg(t order by day) from(select day,count(*) attempts,count(*) filter(where correct) correct,
+ count(*) filter(where reviewed) reviews,count(*) filter(where reviewed and correct) hits from recent group by day)t),'[]'),
+ 'chapters',coalesce((select jsonb_agg(jsonb_build_object('id',c.id,'due',coalesce(d.n,0),'repeat',coalesce(r.n,0),'reviews',coalesce(h.reviews,0),'hits',coalesce(h.hits,0)))
+ from recall.visible_chapters c left join chapters h on h.chapter=c.id left join repeated r on r.chapter=c.id
+ left join (select q.chapter,count(*) n from recall.progress p join recall.visible_questions q on q.id=p.question
+ where p.user_id=auth.uid() and p.due<=now() group by q.chapter)d on d.chapter=c.id),'[]')));
+end $$;
+revoke all on function public.recall_notifications(boolean),public.recall_learning_report(text),public.recall_quiz_history(int) from public,anon;
+grant execute on function public.recall_notifications(boolean),public.recall_learning_report(text),public.recall_quiz_history(int) to authenticated;
+
 commit;

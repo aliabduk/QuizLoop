@@ -56,16 +56,20 @@ function metrics(level, id) {
 function bar(m) {
   const learning = m.seen - m.learned;
   const label = m.learned + " learned, " + learning + " learning, " + (m.total-m.seen) + " unattempted";
-  return '<div class="mastery" role="img" aria-label="' + label + '" title="' + label +
+  return '<div class="mastery" role="img" aria-label="' + label + '" title="Coverage · ' + label +
     '"><span class="track"><i class="learned" style="flex:' + m.learned +
     '"></i><i class="learning" style="flex:' + learning +
-    '"></i><i style="flex:' + (m.total-m.seen) + '"></i></span><b>' + m.pct + '%</b></div>';
+    '"></i><i style="flex:' + (m.total-m.seen) + '"></i></span><b>' + coverage(m.seen,m.total) + '</b></div>';
 }
-function chapterCounts(m) {
-  return '<span class="chapter-counts"><span class="count-learned">' + m.learned +
-    ' learned</span><span class="count-learning">' + (m.seen - m.learned) +
-    ' in progress</span><span class="count-new">' + (m.total - m.seen) +
-    ' not attempted</span></span>';
+function coverage(n,total){
+  if(!n || !total)return "0%";
+  if(n===total)return "100%";
+  const pct=Math.round(n*1000/total)/10;
+  return pct===0 ? "&lt;0.1%" : pct===100 ? "&gt;99.9%" : pct+"%";
+}
+function progressCounts(m){
+  return '<span class="progress-counts">'+[[m.learned,"Learned","✓","green"],[m.seen-m.learned,"In progress","◐","red"],[m.total-m.seen,"New","○","grey"]]
+   .map(([n,label,symbol,color])=>'<span class="'+color+'" title="'+label+'" aria-label="'+n+' '+label+'">'+symbol+' '+n+'</span>').join("")+'</span>';
 }
 function catalogueRows(level, items) {
   return items.length
@@ -102,7 +106,7 @@ function catalogueRows(level, items) {
               "</strong><small>" +
               detail +
               "</small>" +
-              bar(m) + (level === "chapter" ? chapterCounts(m) : "") +
+              bar(m) + progressCounts(m) +
               '</span><span class="chev" aria-hidden="true">›</span></button>'
             );
           })
@@ -171,7 +175,7 @@ function studyLibrary() {
     "</small><h1>" +
     esc(obj.name) +
     "</h1>" +
-    bar(m) + (level === "chapter" ? chapterCounts(m) : "") +
+    bar(m) + progressCounts(m) +
     '<button class="primary" data-practice="' +
     level +
     '" data-id="' +
@@ -228,7 +232,7 @@ function subjectAssessment(m) {
 function insights() {
   const subjects = data.subjects.map(item => ({item, m:metrics("subject",item.id)}))
     .filter(({m}) => m.total > 0);
-  let html = '<h1>Learning insights</h1>';
+  let html = '<h1>Learning insights</h1><div id="learning-report" aria-live="polite">Loading progress…</div>';
   if (!subjects.length) return html + '<p class="panel muted">Add questions to a subject to see its progress here.</p>';
   const percent = (n,d) => Math.round(100*n/d) + "%";
   const guidance = {
@@ -256,4 +260,38 @@ function insights() {
     html += '</section>';
   }
   return html;
+}
+async function loadLearningReport(){
+  const el=$("#learning-report");
+  if(!el)return;
+  try{
+    const report=await rpc("learning_report",{zone_name:Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"});
+    if(!el.isConnected)return;
+    const rate=(hits,n)=>n?Math.round(100*hits/n)+"%":"—";
+    const sum=(rows,k)=>rows.reduce((n,r)=>n+r[k],0);
+    const days=new Map(report.days.map(d=>[d.day,d]));
+    const localKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+    const fortnight=Array.from({length:14},(_,i)=>{
+      const d=new Date();d.setDate(d.getDate()-13+i);
+      return {date:d,...(days.get(localKey(d))||{attempts:0,correct:0,reviews:0,hits:0})};
+    });
+    const week=fortnight.slice(7),previous=fortnight.slice(0,7),total=metrics();
+    const priority=c=>Number(c.repeat>0)*2+Number(c.reviews>=3 && c.hits/c.reviews<0.7);
+    const due=report.chapters.filter(c=>c.due>0).sort((a,b)=>priority(b)-priority(a)||b.repeat-a.repeat||b.due-a.due);
+    let next='<h2>Revise next</h2>';
+    next+=due.length?due.slice(0,3).map(c=>{
+      const chapter=chapterBy(c.id),m=metrics("chapter",c.id);
+      return '<article class="revision-row"><div><small>'+esc(subjectBy(chapter?.subject)?.name)+'</small><strong>'+esc(chapter?.name)+'</strong><small>'+
+        c.due+' due · '+m.seen+'/'+m.total+' attempted'+(c.repeat?' · '+c.repeat+' repeatedly missed':'')+
+        (c.reviews?' · '+rate(c.hits,c.reviews)+' on '+c.reviews+' later attempts':'')+
+        '</small></div><button class="outline" data-practice="revision" data-id="'+esc(c.id)+'">Revise</button></article>';
+    }).join(""):'<p class="muted">No scheduled reviews are due. You can practise new questions from the dashboard.</p>';
+    const max=Math.max(1,...week.map(d=>d.attempts));
+    const bars=week.map(d=>'<div title="'+esc(d.date.toLocaleDateString())+'"><b>'+d.attempts+'</b><i style="height:'+Math.round(43*d.attempts/max)+'px"></i><small>'+esc(d.date.toLocaleDateString(undefined,{weekday:"short"}))+'</small></div>').join("");
+    el.innerHTML='<section class="panel">'+next+'</section><section class="panel"><h2>Practice this week</h2><div class="study-week">'+bars+'</div><p>'+
+      sum(week,"attempts")+' attempts · '+rate(sum(week,"correct"),sum(week,"attempts"))+' correct · '+week.filter(d=>d.attempts).length+' active days</p><small>Previous 7 days · '+
+      sum(previous,"attempts")+' attempts · '+rate(sum(previous,"correct"),sum(previous,"attempts"))+' correct</small></section>'+
+      '<section class="panel"><h2>Retention and coverage</h2><p>Last 30 days · '+rate(sum(report.days,"hits"),sum(report.days,"reviews"))+
+      ' correct across '+sum(report.days,"reviews")+' repeat attempts.</p><small>'+coverage(total.seen,total.total)+' attempted · '+total.learned+' learned of '+total.total+' questions · '+sum(due,"due")+' reviews due</small></section>';
+  }catch(error){if(el.isConnected)el.textContent=error.message;}
 }
