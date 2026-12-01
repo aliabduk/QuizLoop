@@ -16,18 +16,18 @@
     <link rel="manifest" href="manifest.webmanifest" />
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app"><main class="wrap" aria-busy="true"><p role="status">Loading practice…</p><div class="panel skeleton"></div></main></div>
     <dialog id="dialog"></dialog><dialog id="figure-view" aria-label="Enlarged figure"><form method="dialog"><button class="outline" type="button" onclick="this.closest('dialog').close()">Close figure</button></form><div><img alt=""></div></dialog>
     <div id="toast" role="status"></div>
-    <script src="vendor/katex.js"></script>
-    <script src="vendor/supabase.js"></script>
-    <script src="vendor/xlsx.js"></script>
-    <script src="config.js"></script>
-    <script src="figures.js"></script><script src="planner.js"></script>
-    <script src="study.js"></script>
-    <script src="loop.js"></script>
-    <script src="exams.js"></script>
-    <script src="admin.js"></script>
-    <script src="app.js"></script>
+    <script defer src="vendor/katex.js"></script>
+    <script defer src="vendor/supabase.js"></script>
+
+    <script defer src="config.js"></script>
+    <script defer src="figures.js"></script><script defer src="planner.js"></script>
+    <script defer src="study.js"></script>
+    <script defer src="loop.js"></script>
+    <script defer src="exams.js"></script>
+    <script defer src="admin.js"></script>
+    <script defer src="retention.js"></script><script defer src="app.js"></script>
   </body>
 </html>

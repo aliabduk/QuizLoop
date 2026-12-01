@@ -20,6 +20,12 @@ async function startPlan(){
 }
 async function plannedCard(s,day_start){
   while(s.position<s.plan.cards.length && Date.now()<s.until){
+    const entry=s.plan.cards[s.position];
+    if(entry.early){
+      const early=await rpc("card",{qid:entry.id});s.position++;
+      if(early)return {...early,chapter:entry.chapter,early:true,answered_at:entry.answered_at};
+      continue;
+    }
     const card=await rpc("next",{scope:"question",item:s.plan.cards[s.position].id,day_start});
     s.position++;
     if(card)return card;

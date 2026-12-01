@@ -20,6 +20,9 @@ function isLegacyAnonKey(value) {
 if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key) && !isLegacyAnonKey(key)) {
   throw new Error('Invalid Supabase public key format. Copy the publishable key or legacy anon key from Project Settings > API Keys.');
 }
+const vapid=process.env.VAPID_PUBLIC_KEY?.trim() || "";
+if(vapid && (!/^[A-Za-z0-9_-]{87}$/.test(vapid) || Buffer.from(vapid,"base64url")[0]!==4))
+  throw new Error("VAPID_PUBLIC_KEY must be an uncompressed P-256 public key in base64url format.");
 await mkdir('dist', { recursive: true });
 await cp('web', 'dist', { recursive: true });
-await writeFile('dist/config.js', 'window.RECALL_CONFIG = ' + JSON.stringify({url: url.origin, key}) + ';\n');
+await writeFile('dist/config.js', 'window.RECALL_CONFIG = ' + JSON.stringify({url: url.origin, key, vapid}) + ';\n');

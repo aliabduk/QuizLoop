@@ -21,7 +21,7 @@ function adminWorkspace() {
     '</strong><span class="chev">›</span></button>').join("")+'</div>';
   let body="";
   if(slug==="catalogue") body=catalogueEditor();
-  if(slug==="questions" || slug==="import") {adminMode=slug==="import"?"Excel import":"Question";body=admin();}
+  if(slug==="questions" || slug==="import") {adminMode=slug==="import"?"Excel import":"Question";if(slug==="import")loadExcel().catch(e=>toast(e.message));body=admin();}
   if(slug==="users") body=accountManagement();
   if(slug==="exams") body=examManagement();
   if(slug==="review") body=reviewQueue();
@@ -100,7 +100,7 @@ function nodeForm(kind,id,op) {
   const parent=kind==="chapter"?namePath("subject",browseSubject):"";
   modal((op==="add"?"Add ":"Edit ")+noun(kind),'<form id="node-form"><input type="hidden" name="kind" value="'+kind+
     '"><input type="hidden" name="src" value="'+esc(id)+'">'+(op==="add" && parent?'<p>'+esc(parent)+'</p>':'')+
-    '<label class="field">Name<input required autofocus name="label" value="'+esc(id?node(kind,id).name:"")+'"></label><button class="primary">Save</button></form>');
+    '<label class="field">Name<input required autofocus name="label" value="'+esc(id?node(kind,id).name:"")+'"></label>'+(id && kind==="chapter"?'<label class="field">Chapter weightage<input type="number" name="weightage" min="0" max="100000" step="any" value="'+esc(node(kind,id).weightage??1)+'"></label>':'')+'<button class="primary">Save</button></form>' );
 }
 async function reloadAdmin(){
   await Promise.all([refresh(),refreshTools(),rpc("exam_state").then(v=>examState=v)]);
@@ -130,7 +130,7 @@ async function adminClick(b) {
 }
 async function adminSubmit(id,f) {
   if(id!=="node-form")return false;
-  if(f.src)await rpc("manage",{op:"rename",kind:f.kind,src:f.src,label:f.label});
+  if(f.src)await rpc("manage",{op:"rename",kind:f.kind,src:f.src,label:f.label,changes:f.weightage==null?null:{weightage:Number(f.weightage)}});
   else {
     const item={subject:f.kind==="subject"?f.label:subjectBy(browseSubject).name};
     if(f.kind==="chapter")item.chapter=f.label;

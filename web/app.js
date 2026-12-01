@@ -165,7 +165,7 @@ function dashboard() {
         day: "numeric",
       }),
     ) +
-    '</small></div><section class="today"><h2>Daily practice</h2><p>' +
+    '</small></div>'+goalCard()+'<section class="today"><h2>Daily practice</h2><p>' +
     due +
     " due for review · " +
     fresh +
@@ -174,7 +174,7 @@ function dashboard() {
     ">" +
     icon("play", 16) +
     (m.ready ? "Start practice" : "All caught up") +
-    '</button> <button class="light" data-plan-minutes="10">Short revision plan</button></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
+    '</button> <button class="light" data-practice="all" data-paperless>No pen &amp; paper</button> '+(!goal.done?'<button class="light" data-short="quick">Quick 3</button> ':'')+'<button class="light" data-plan-minutes="10">Short revision plan</button></section>'+gardenCard()+rhythmCard()+'<div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
     esc(librarySearch) + '"><div id="matches">' + matchingRows() + '</div>' 
   );
 }
@@ -185,14 +185,16 @@ function shuffle(xs) {
   }
   return xs;
 }
-async function start(level, id) {
-  session = { level: level || "all", id: id || null, idx: 0, hits: 0 };
+async function start(level, id, paperless=false) {
+  session = { paperless,level: level || "all", id: id || null, idx: 0, hits: 0 };
   try { await loadCard(); } catch (e) { session = null; throw e; }
 }
 async function loadCard() {
   const s = session, midnight = new Date();
   midnight.setHours(0,0,0,0);
-  const card = s.plan ? await plannedCard(s,midnight.toISOString()) : await rpc("next", {scope:s.level, item:s.id, day_start:midnight.toISOString()});
+  const card = s.limit && s.idx>=s.limit || s.until && Date.now()>=s.until ? null :
+    await (s.preload || peekCard(s,midnight.toISOString()));
+  s.preload=null;
   if (session !== s) return;
   s.card = card;
   s.result = null;
@@ -201,11 +203,13 @@ async function loadCard() {
     s.token = crypto.randomUUID();
     s.pending = null; s.activeMs=0; s.clockStart=document.hidden?null:performance.now();
   }
-  render();
+  if(document.body.classList.contains("reading") && $("#main")) {$("#main").innerHTML=review();watchFigures();}
+  else render();
   scrollTo(0, 0);
 }
 function review() {
   let s = session;
+  if(!s.card && s.paperless && !s.idx)return '<section class="panel narrow"><h1>No pen &amp; paper</h1><p>No eligible theory or mental-math questions are ready in this scope.</p><button class="outline" data-action="end">Return to study</button></section>';
   if (!s.card)
     return (
       '<div class="narrow panel stack"><span class="tile sage">' +
@@ -223,7 +227,7 @@ function review() {
     '<div class="narrow"><div class="intro"><h2>' +
     esc(d?.name) +
     '</h2><button class="outline" data-action="end">End session</button></div><section class="panel"><div class="between"><small>Question ' +
-    (s.idx + 1) + (s.plan ? " of up to "+s.plan.cards.length+" · "+s.plan.minutes+" min plan" : "") +
+    (s.idx + 1) + (s.paperless?" · No pen &amp; paper":"") + (s.plan ? " of up to "+s.plan.cards.length+" · "+s.plan.minutes+" min plan" : "") +
     '</small><button class="textbtn" data-action="sound">Sound ' +
     (sound ? "on" : "off") +
     '</button></div><div class="q">' +
@@ -248,19 +252,23 @@ function review() {
       )
       .join("") +
     "</div>" +
-    (r
+    feedbackBlock(s) +
+    questionTools(q.id) + '<small class="shortcuts">1–4 or A–D · Enter for next · S to save · F to flag</small>' +
+    "</section></div>"
+  );
+}
+function feedbackBlock(s){
+  const r=s.result,q=s.card;
+  return (r
       ? '<div class="feedback" role="status"><b>' +
         (s.pick === r.answer
           ? "Correct"
           : "Incorrect · Correct answer highlighted") +
         "</b><p>" +
-        math(r.explanation) + figureMarkup(r.solution_figure,q.id) +
+        math(r.explanation) + (r.concept?'<small class="muted">'+esc(r.concept)+'</small>':'') + figureMarkup(r.solution_figure,q.id) +
         '</p></div><button class="primary" data-action="next">Next question' +
         "</button>"
-      : "") +
-    questionTools(q.id) +
-    "</section></div>"
-  );
+      : "");
 }
 function beep() {
   if (!sound || !ac) return;
@@ -280,28 +288,60 @@ function beep() {
 }
 async function answer(key) {
   let s = session;
-  if (!s || s.result) return;
+  if (!s || s.result || s.pending && s.pending!==key) return;
   if (sound) {
     try {
-      ac ??= new AudioContext();
-      await ac.resume();
+      if (!ac) ac = new AudioContext();
+      ac.resume().catch(()=>{});
     } catch {}
   }
   s.pending = key;
   stopAnswerClock(s);
-  const r = await rpc("timed_answer", {
+  const r = await rpc(s.card.early?"rescue_answer":"timed_answer", {
+    ...(s.card.early?{expected_at:s.card.answered_at}:{}),
     elapsed: Math.round(s.activeMs/1000),
     qid: s.card.id,
     picked: key,
     attempt: s.token,
   });
+  if(session!==s)return;
   s.pick = key;
   s.result = r;
   if (key === r.answer) {
     s.hits++;
     beep();
   }
-  render();
+  for(const button of document.querySelectorAll("[data-pick]")){
+    button.disabled=true;
+    if(button.dataset.pick===r.answer)button.classList.add("good");
+    else if(button.dataset.pick===key)button.classList.add("bad");
+  }
+  const fragment=document.createElement("template");
+  fragment.innerHTML=feedbackBlock(s);
+  const target=$(".choices");
+  target.after(fragment.content.querySelector(".feedback"),fragment.content.querySelector('[data-action="next"]'));
+  watchFigures();
+  if(!s.limit || s.idx+1<s.limit){
+    const midnight=new Date();midnight.setHours(0,0,0,0);
+    const pending=peekCard(s,midnight.toISOString());
+    s.preload=pending;
+    pending.then(card=>{if(session===s && card?.figure)cachedFigure(card.figure.key,card.id,null).catch(()=>{});},
+      ()=>{if(s.preload===pending)s.preload=null;});
+  }
+  afterFeedback(s);
+}
+function peekCard(s,day_start){
+  return s.plan ? plannedCard(s,day_start) : rpc("next",{scope:(s.paperless?"paperless_":"")+s.level,item:s.id,day_start});
+}
+let excelScript;
+function loadExcel(){
+  if(window.XLSX)return Promise.resolve();
+  if(excelScript)return excelScript;
+  return excelScript=new Promise((resolve,reject)=>{
+    const tag=document.createElement("script");tag.src="vendor/xlsx.js";
+    tag.onload=resolve;tag.onerror=()=>{excelScript=null;tag.remove();reject(Error("Could not load Excel tools."));};
+    document.head.append(tag);
+  });
 }
 const headers = [
   "Subject",
@@ -311,7 +351,7 @@ const headers = [
   "Option B",
   "Option C",
   "Option D",
-  "Explanation",
+  "Explanation","Concept","Question type",
 ];
 const field = (label, name, extra = "") =>
   '<label class="field">' +
@@ -346,7 +386,7 @@ function admin() {
           '<label class="field">Subject<select required name="subject"><option value="">Choose a subject</option>' +
           data.subjects.map(s => '<option>' + esc(s.name) + '</option>').join("") + '</select></label>') +
         field("Chapter", "chapter", 'list="chapters" required') +
-        datalist("chapters", []) +
+        datalist("chapters", []) +conceptField("")+kindField("")+
         '<label class="field">Question<textarea name="prompt" required></textarea></label><p class="muted">Type formulas between $ signs, for example $T/J = G\\theta/L$.</p><div class="grid">' +
             ["A (correct)", "B", "C (optional)", "D (optional)"]
               .map((x, i) =>
@@ -381,7 +421,7 @@ async function exportBank() {
     for(let start=0;start<questions.length;start+=perSheet){
       const rows=questions.slice(start,start+perSheet).map(q=>{
         const [a,b,c="",d=""]=q.options;
-        const row=[q.subject,q.chapter,q.prompt,a,b,c,d,q.explanation,q.exam || "",q.figure?.key||"",q.figure?.caption||"",q.solution_figure?.key||"",q.solution_figure?.caption||""];
+        const row=[q.subject,q.chapter,q.prompt,a,b,c,d,q.explanation,q.concept || "",q.kind || "",q.exam || "",q.figure?.key||"",q.figure?.caption||"",q.solution_figure?.key||"",q.solution_figure?.caption||""];
         if(row.some(value=>String(value).length>32767))
           throw Error("Excel’s cell length limit is exceeded by question "+q.id+".");
         return row;
@@ -436,7 +476,7 @@ function parseRows(sheet,assets) {
   let items = [];
   rows.forEach((row, i) => {
     if (!row.some((v) => String(v).trim())) return;
-    let [subject, chapter, prompt, a, b, c, d, explanation] = cols.map(
+    let [subject, chapter, prompt, a, b, c, d, explanation,concept,type] = cols.map(
         (j) => String(row[j] ?? "").trim(),
       ),
       options = [a, b, c, d].filter(Boolean);
@@ -444,7 +484,9 @@ function parseRows(sheet,assets) {
       throw Error("Row " + (i + 2) + " is missing a required value.");
     if (new Set(options.map((v) => v.toLowerCase())).size !== options.length)
       throw Error("Duplicate options in row " + (i + 2) + ".");
-    const item={subject,chapter,prompt,options,explanation};
+    const kind=type.toLowerCase();
+    if(kind && !["conceptual","mental","written"].includes(kind))throw Error("Row "+(i+2)+": use conceptual, mental, written or a blank Question type.");
+    const item={subject,chapter,prompt,options,explanation,concept,kind};
     for(const [slot,prefix] of [["figure","Figure"],["solution_figure","Solution figure"]]){
       const key=row[head.indexOf(prefix+" key")];if(!key)continue;
       const asset=assets.get(key);if(!asset)throw Error("Missing figure in row "+(i+2));
@@ -466,7 +508,7 @@ function account() {
   dlg.innerHTML =
     '<div class="between"><h2>My account</h2><button class="outline" data-action="close">Close</button></div><p class="field">' +
     esc(user.email) +
-    '</p>' + (examState.role === 'user' ? enrollmentForm() : '') + '<button class="outline" data-action="logout">Sign out</button>';
+    '</p>' + (goal?prefs():'') + (examState.role === 'user' ? enrollmentForm() : '') + '<button class="outline" data-action="logout">Sign out</button>';
   if (!dlg.open) dlg.showModal();
 }
 async function run(fn) {
@@ -477,7 +519,9 @@ async function run(fn) {
   } catch (e) {
     toast(e.message || "Please try again.");
     if ($("#dialog-status")) $("#dialog-status").textContent = e.message;
-    if (session?.pending && !session.result) render();
+    if (session?.pending && !session.result) {
+      for(const option of document.querySelectorAll("[data-pick]"))option.disabled=option.dataset.pick!==session.pending;
+    }
   } finally {
     busy = false;
   }
@@ -490,6 +534,9 @@ document.addEventListener("click", (e) => {
     return;
   }
   run(async () => {
+    if(b.dataset.short)return shortSession(b.dataset.short);
+    if("clearDate" in b.dataset)return setDate(null);
+    if("showDate" in b.dataset){b.outerHTML=dateForm();const input=$("#goal input");input.focus();try{input.showPicker();}catch{}return;}
     if (await adminClick(b) || await loopClick(b)) return;
     if (b.dataset.path) {
       if (b.dataset.path.startsWith("Admin/")) {
@@ -497,14 +544,15 @@ document.addEventListener("click", (e) => {
       }
       return openPath(b.dataset.path);
     }
-    if (b.dataset.practice) return start(b.dataset.practice, b.dataset.id);
+    if (b.dataset.practice) return start(b.dataset.practice,b.dataset.id,b.hasAttribute("data-paperless"));
     if (b.dataset.action === "end") {
-      await refresh();
+      await refreshHome();
       session = null;
       render();
       return;
     }
 
+    if(session)clearTimeout(session.timer);
     if (b.dataset.pick) return answer(b.dataset.pick);
     switch (b.dataset.action) {
       case "next":
@@ -528,13 +576,13 @@ document.addEventListener("click", (e) => {
       case "sound":
         sound = !sound;
         localStorage.setItem("recall-muted", sound ? "0" : "1");
-        render();
+        if(session){b.textContent="Sound "+(sound?"on":"off");}else render();
         break;
       case "export-bank":
-        await exportBank();
+        await loadExcel();await exportBank();
         break;
       case "template":
-        template();
+        await loadExcel();template();
         break;
       case "import": {
         let added=0, processed=0;
@@ -606,6 +654,7 @@ document.addEventListener("change", async (e) => {
     adminMessage = "";
     if (file) {
       try {
+        await loadExcel();
         const wb=XLSX.read(await file.arrayBuffer(),{type:"array"});
         const [first,...rest]=wb.SheetNames;
         const sheets=[first,...rest.filter(name=>/^Questions [2-9]$|^Questions [1-9]\d+$/.test(name))];
@@ -701,9 +750,9 @@ async function boot() {
     app.innerHTML = '<main class="wrap narrow"><section class="panel stack"><h1>Exam enrollment</h1><p>' + esc(user.email) + '</p>' + enrollmentForm() + '<button class="primary" onclick="location.reload()">Check approval</button><button class="outline" data-action="logout">Sign out</button></section></main>';
     return;
   }
-  await Promise.all([refresh(), refreshTools(), syncQuiz()]);
+  await Promise.all([refreshHome(),syncQuiz()]);
   readPath();
-  render();
+  render();await deepLink();
 }
 boot().catch((e) => {
   app.innerHTML =
@@ -712,21 +761,16 @@ boot().catch((e) => {
     '</p><button class="outline" id="retry">Retry</button></main>';
   $("#retry").onclick = () => location.reload();
 });
-document.addEventListener("visibilitychange", () => {
-  if (
-    user &&
-    data &&
-    !document.hidden &&
-    !session &&
-    !busy &&
-    !dlg.open &&
-    page === "Dashboard"
-  )
-    Promise.all([refresh(),refreshTools()])
-      .then(render)
-      .catch((e) => toast(e.message));
+document.addEventListener("visibilitychange",async ()=>{
+  if(document.hidden || !user || !data || session || busy || dlg.open || page!=="Dashboard")return;
+  try{
+    await refreshHome();
+    if(session || busy || dlg.open || page!=="Dashboard" || studyLevel!=="root")return;
+    const fresh=document.createElement("template");fresh.innerHTML=dashboard();
+    for(const selector of [".today","#goal","#garden","#rhythm","#matches"]){
+      const old=$(selector),updated=fresh.content.querySelector(selector);
+      if(old && updated && !old.contains(document.activeElement) && !old.isEqualNode(updated))old.replaceWith(updated);
+    }
+  }catch(err){toast(err.message);}
 });
-setInterval(() => {
-  if (!session && !busy && !dlg.open && page === "Dashboard" && $("#main"))
-    Promise.all([refresh(),refreshTools()]).then(render).catch(e => toast(e.message));
-}, 60000);
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});

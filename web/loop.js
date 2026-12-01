@@ -8,7 +8,7 @@ let studyTools = { marks: [], reports: [] },
   requestId = null;
 const mobileView = matchMedia("(max-width: 680px)");
 mobileView.addEventListener("change", () => {
-  if (user && data) render();
+  if (user && data && !session && !document.activeElement?.matches("input,textarea,select")) render();
 });
 async function refreshTools() {
   studyTools = await rpc("tools");
@@ -48,8 +48,8 @@ function savedList(){
   rows.sort((a,b)=>Number(available(b))-Number(available(a)) || a.prompt.localeCompare(b.prompt));
   if(!rows.length)return '<p class="panel muted">'+(term||savedChapter?'No matching questions.':'Questions you '+(collection==='saved'?'save':'flag')+' during practice will appear here.')+'</p>';
   return rows.slice(0,savedLimit).map(q=>{
-    const c=chapterBy(q.chapter),status=!q.due?"New":q.stage>=3?"Learned":"In progress";
-    return '<article class="saved-card"><small>'+esc(subjectBy(c?.subject)?.name)+' / '+esc(c?.name)+'</small>'+
+    const c=chapterBy(q.chapter),status=!q.due?"New":q.learned?"Learned":"In progress";
+    return '<article class="saved-card"><small>'+esc(subjectBy(c?.subject)?.name)+' / '+esc(c?.name)+(q.concept?' · '+esc(q.concept):'')+(q.stubborn?' · Stubborn':'')+'</small>'+
       '<button class="saved-prompt" data-reference="'+esc(q.id)+'">'+math(q.prompt)+'</button><footer><span>'+status+'</span>'+
       (available(q)?'<button class="mini" data-practice="question" data-id="'+esc(q.id)+'">Practise</button>':'')+
       '<button class="mini" data-reference="'+esc(q.id)+'">View answer</button><button class="mini" data-mark="'+collection+'" data-id="'+esc(q.id)+'" aria-label="Remove from '+collection+' questions">Remove</button></footer></article>';
@@ -89,7 +89,7 @@ async function openReport(id, flagged = false, ordinary = false) {
       '</p><form id="correct"><label class="field">Question<textarea required name="prompt">' +
       esc(q.prompt) +
       "</textarea></label>" +
-      Object.entries(q.choices)
+      conceptField(q.concept)+kindField(q.kind)+Object.entries(q.choices)
         .map(
           ([k, v], i) =>
             '<label class="field">Option ' +
@@ -120,6 +120,7 @@ async function openReport(id, flagged = false, ordinary = false) {
       esc(id) +
       (flagged ? '" hidden></button><button class="outline" data-delete-question="' + esc(q.id) + '">Delete question</button>' : '">Resolve without editing</button>'),
   );
+  await fillConcepts(q.chapter);
 }
 function acceptQuiz(value) {
   quiz = value;
@@ -269,10 +270,16 @@ async function loopClick(b) {
   }else if ("quizHistory" in v)await showQuizHistory(Number(v.quizHistory)||0);
   else if (v.mark) {
     const enabled = !marked(v.id, v.mark);
-    await rpc("mark", { qid: v.id, kind: v.mark, enabled });
-    await refreshTools();
-    if (dlg.open) dlg.close();
-    render();
+    const old=studyTools.marks;
+    const card=session?.card || editing?.q || old.find(q=>q.id===v.id);
+    studyTools.marks=enabled?[...old,{...card,id:v.id,kind:v.mark}]:old.filter(m=>m.id!==v.id || m.kind!==v.mark);
+    function update(){
+      if(session || dlg.open){const tools=b.closest(".qtools");if(tools)tools.outerHTML=questionTools(v.id);}
+      else if($("#saved-results"))$("#saved-results").innerHTML=savedList();
+    }
+    update();
+    try{await rpc("mark",{qid:v.id,kind:v.mark,enabled});}
+    catch(err){studyTools.marks=old;if(session || dlg.open){const tools=document.querySelector(".qtools");if(tools)tools.outerHTML=questionTools(v.id);}else update();throw err;}
   } else if (v.report)
     modal(
       "Report a question",
@@ -308,7 +315,7 @@ async function loopClick(b) {
     render();
   } else if (v.step) {
     quizIndex += Number(v.step);
-    render();
+    $("#main").innerHTML=quizView();watchFigures();
   } else if (v.quizPick) {
     acceptQuiz(
       await rpc("quiz", {
@@ -318,7 +325,8 @@ async function loopClick(b) {
         picked: v.quizPick,
       }),
     );
-    render();
+    if(quiz.finished)render();
+    else for(const option of document.querySelectorAll("[data-quiz-pick]"))option.setAttribute("aria-pressed",String(option===b));
   } else if ("finishQuiz" in v) {
     modal(
       "Finish quiz?",
@@ -346,7 +354,7 @@ async function loopSubmit(id, form, f) {
     const { r, q } = editing;
     const changes = {
         prompt: f.prompt,
-        explanation: f.explanation,
+        concept:f.concept,kind:f.kind,explanation: f.explanation,
         answer: f.answer,
         choices: Object.fromEntries(
           Object.keys(q.choices).map((k) => [k, f[k]]),
@@ -362,7 +370,7 @@ async function loopSubmit(id, form, f) {
   } else if (id === "new-quiz") {
     const subjects = new FormData(form).getAll("subject");
     if (!subjects.length) throw Error("Select at least one subject.");
-    requestId ??= crypto.randomUUID();
+    if(!requestId)requestId=crypto.randomUUID();
     acceptQuiz(
       await rpc("quiz", {
         op: "start",

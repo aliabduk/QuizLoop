@@ -187,7 +187,7 @@ function studyLibrary() {
     (m.ready
       ? "Practise " + level + " · " + m.ready + " ready"
       : "No questions due") +
-    "</button></section>";
+    '</button> <button class="outline" data-paperless data-practice="'+level+'" data-id="'+esc(id)+'">No pen &amp; paper</button></section>';
   if (level === "subject")
     return (
       result +
@@ -210,7 +210,7 @@ async function showQuestionPage() {
     const rows = await rpc("page", { scope: level, item: id, page_offset: offset });
     if (!el.isConnected || offset !== questionOffset) return;
     el.innerHTML = rows.map((q,i) => {
-      const status = !q.due ? "Unattempted" : q.stage >= 3 ? "Learned" : "Learning";
+      const status = !q.due ? "Unattempted" : q.learned ? "Learned" : "Learning";
       return '<button class="qrow" data-practice="question" data-id="' + esc(q.id) +
         '" ' + (available(q) ? "" : "disabled") + '><span class="qnumber ' + status.toLowerCase() +
         '" aria-label="' + status + '">' + (offset+i+1) + '</span><span><strong>' + math(q.prompt) +
@@ -278,7 +278,8 @@ async function loadLearningReport(){
     const week=fortnight.slice(7),previous=fortnight.slice(0,7),total=metrics();
     const priority=c=>Number(c.repeat>0)*2+Number(c.reviews>=3 && c.hits/c.reviews<0.7);
     const due=report.chapters.filter(c=>c.due>0).sort((a,b)=>priority(b)-priority(a)||b.repeat-a.repeat||b.due-a.due);
-    let next='<h2>Revise next</h2>';
+    let next='<h2>Revise next</h2><button class="textbtn" data-plan-minutes="10">Defeated this week: '+report.defeated+' · Still stubborn: '+report.stubborn+'</button>';
+    for(const c of report.concepts)next+='<button class="focusrow" data-practice="revision" data-id="'+esc(c.chapter)+'"><span>'+esc(c.concept)+' · '+c.weak+' of '+c.sample+' questions weak<small>'+esc(chapterBy(c.chapter)?.name)+'</small></span></button>';
     next+=due.length?due.slice(0,3).map(c=>{
       const chapter=chapterBy(c.id),m=metrics("chapter",c.id);
       return '<article class="revision-row"><div><small>'+esc(subjectBy(chapter?.subject)?.name)+'</small><strong>'+esc(chapter?.name)+'</strong><small>'+
@@ -289,7 +290,7 @@ async function loadLearningReport(){
     const max=Math.max(1,...week.map(d=>d.attempts));
     const bars=week.map(d=>'<div title="'+esc(d.date.toLocaleDateString())+'"><b>'+d.attempts+'</b><i style="height:'+Math.round(43*d.attempts/max)+'px"></i><small>'+esc(d.date.toLocaleDateString(undefined,{weekday:"short"}))+'</small></div>').join("");
     el.innerHTML='<section class="panel">'+next+'</section><section class="panel"><h2>Practice this week</h2><div class="study-week">'+bars+'</div><p>'+
-      sum(week,"attempts")+' attempts · '+rate(sum(week,"correct"),sum(week,"attempts"))+' correct · '+week.filter(d=>d.attempts).length+' active days</p><small>Previous 7 days · '+
+      sum(week,"attempts")+' attempts · '+rate(sum(week,"correct"),sum(week,"attempts"))+' correct · '+week.filter(d=>d.attempts>=3).length+' active days</p><small>Previous 7 days · '+
       sum(previous,"attempts")+' attempts · '+rate(sum(previous,"correct"),sum(previous,"attempts"))+' correct</small></section>'+
       '<section class="panel"><h2>Retention and coverage</h2><p>Last 30 days · '+rate(sum(report.days,"hits"),sum(report.days,"reviews"))+
       ' correct across '+sum(report.days,"reviews")+' repeat attempts.</p><small>'+coverage(total.seen,total.total)+' attempted · '+total.learned+' learned of '+total.total+' questions · '+sum(due,"due")+' reviews due</small></section>';

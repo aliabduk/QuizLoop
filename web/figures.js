@@ -10,11 +10,24 @@ const figureObserver=new IntersectionObserver(entries=>{
     loadFigure(target);
   }
 });
+const imageCache=new Map(),figureRequests=new Map();
+let cachedBytes=0;
+async function cachedFigure(asset,qid,run_id){
+  const hit=imageCache.get(asset);
+  if(hit){imageCache.delete(asset);imageCache.set(asset,hit);return hit;}
+  if(figureRequests.has(asset))return figureRequests.get(asset);
+  const pending=rpc("figure",{asset,qid,run_id}).then(file=>{
+    const url="data:"+file.mime+";base64,"+file.data;
+    imageCache.set(asset,url);cachedBytes+=url.length*2;
+    while(cachedBytes>20*1024*1024){const key=imageCache.keys().next().value;cachedBytes-=imageCache.get(key).length*2;imageCache.delete(key);}
+    return url;
+  }).finally(()=>figureRequests.delete(asset));
+  figureRequests.set(asset,pending);return pending;
+}
 async function loadFigure(el){
   const {asset,question,run}=el.dataset, btn=el.querySelector("button"), img=btn.querySelector("img"), label=btn.querySelector("span");
   try{
-    const file=await rpc("figure",{asset,qid:question,run_id:run||null});
-    img.src="data:"+file.mime+";base64,"+file.data;
+    img.src=await cachedFigure(asset,question,run||null);
     await img.decode();
     img.hidden=false;label.textContent="Enlarge";btn.disabled=false;
     delete btn.dataset.retryFigure;
