@@ -901,13 +901,26 @@ begin
  insert into recall.readiness_daily(user_id,exam,day,score,target) values(u,e,today,score,
  done+reviews+case when days is null then least(6,unseen) else ceil(unseen::numeric/greatest(1,days))::int end)
  on conflict(user_id,exam,day) do update set target=excluded.target where recall.readiness_daily.target is null;
- with counts as (select (at at time zone zone_name)::date day,count(*) n from recall.my_attempts
- where at>=((monday-78)::timestamp at time zone zone_name) group by 1)
-, grid as (select monday+i day,coalesce(c.n,0) n,
- coalesce(c.n,0)<3 and coalesce(prev.n,0)>=3 and coalesce(nxt.n,0)>=3 gap
- from generate_series(-77,6)i left join counts c on c.day=monday+i left join counts prev on prev.day=monday+i-1 left join counts nxt on nxt.day=monday+i+1),
- numbered as (select *,count(*) filter(where gap) over(partition by date_trunc('week',day::timestamp) order by day) gaps from grid)
- select jsonb_agg(jsonb_build_object('day',day,'n',n,'covered',gap and gaps=1) order by day) into day_counts from numbered;
+ with counts as (
+   select (a.at at time zone zone_name)::date as study_date, count(*) as n
+   from recall.my_attempts a
+   where a.at >= ((monday-78)::timestamp at time zone zone_name)
+   group by 1
+ ), grid as (
+   select monday+i as study_date, coalesce(c.n,0) as n,
+     coalesce(c.n,0)<3 and coalesce(prev.n,0)>=3 and coalesce(nxt.n,0)>=3 as gap
+   from generate_series(-77,6) as offsets(i)
+   left join counts c on c.study_date=monday+i
+   left join counts prev on prev.study_date=monday+i-1
+   left join counts nxt on nxt.study_date=monday+i+1
+ ), numbered as (
+   select g.*, count(*) filter(where g.gap) over(
+     partition by date_trunc('week',g.study_date::timestamp) order by g.study_date
+   ) as gaps
+   from grid g
+ )
+ select jsonb_agg(jsonb_build_object('day',n.study_date,'n',n.n,'covered',n.gap and n.gaps=1)
+   order by n.study_date) into day_counts from numbered n;
  return jsonb_build_object('exam_date',today+days,'days_left',days,'today',today,'readiness',score,'delta',score-earlier,'done',done,
  'target',(select target from recall.readiness_daily where user_id=u and exam=e and day=today),
  'week',day_counts,'settings',to_jsonb(settings)-'user_id'-'push');

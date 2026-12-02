@@ -292,11 +292,8 @@ progress::-moz-progress-bar {
   margin: 0 0 14px;
   min-height: 46px;
 }
-#goal,#rhythm,#garden{margin:12px 0}#goal progress{width:100%;height:5px;accent-color:#286650}
-.dot-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.3rem;margin:.4rem 0}
-.garden-dot{background:transparent;color:#236948;border:0;font-size:1.2rem;padding:.35rem;min-width:30px;transition:color 150ms}.garden-dot[data-state=Fading]{color:#895600}.garden-dot[data-state=Wilting]{color:#a34249}.garden-dot[data-state="Not started"]{color:#606d69}
+#goal,#rhythm{margin:12px 0}#goal progress{width:100%;height:5px;accent-color:#286650}
 .rhythm-row,.week-cells{display:flex;align-items:center;gap:.5rem;margin:.5rem 0}.goal-ring{border-radius:50%;padding:.7rem;background:radial-gradient(circle,#fff 57%,transparent 60%),conic-gradient(#326750 var(--fill),#dfe9e3 0);font-weight:700}
 .heatmap{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,8px);grid-template-columns:repeat(12,8px);gap:3px;margin-top:.7rem}.day-cell{background:#e5eae6;color:#31483c;border-radius:3px;text-align:center}.week-cells span{flex:1;padding:5px}.day-cell.active{background:#35634d;color:white}.day-cell.covered{border:1px dashed #35634d}.day-cell.started{background:#b5cbbd}
 .shortcuts{display:none}.skeleton{min-height:8rem;background:#edf2ef}.feedback small{display:block;margin-top:.4rem}
 @media(min-width:760px){.shortcuts{display:block;color:#58635e;margin-top:.6rem}}
-@media(prefers-reduced-motion:reduce){.garden-dot{transition:none}}

@@ -232,7 +232,7 @@ function subjectAssessment(m) {
 function insights() {
   const subjects = data.subjects.map(item => ({item, m:metrics("subject",item.id)}))
     .filter(({m}) => m.total > 0);
-  let html = '<h1>Learning insights</h1><div id="learning-report" aria-live="polite">Loading progress…</div>';
+  let html = '<h1>Learning insights</h1>'+goalCard()+rhythmCard()+'<div id="learning-report" aria-live="polite">Loading progress…</div>';
   if (!subjects.length) return html + '<p class="panel muted">Add questions to a subject to see its progress here.</p>';
   const percent = (n,d) => Math.round(100*n/d) + "%";
   const guidance = {
@@ -279,6 +279,8 @@ async function loadLearningReport(){
     const priority=c=>Number(c.repeat>0)*2+Number(c.reviews>=3 && c.hits/c.reviews<0.7);
     const due=report.chapters.filter(c=>c.due>0).sort((a,b)=>priority(b)-priority(a)||b.repeat-a.repeat||b.due-a.due);
     let next='<h2>Revise next</h2><button class="textbtn" data-plan-minutes="10">Defeated this week: '+report.defeated+' · Still stubborn: '+report.stubborn+'</button>';
+    const rescueCount=garden.reduce((sum,c)=>sum+c.fading+c.wilting,0);
+    if(rescueCount)next+='<button class="outline" data-short="rescue">Review fading questions</button>';
     for(const c of report.concepts)next+='<button class="focusrow" data-practice="revision" data-id="'+esc(c.chapter)+'"><span>'+esc(c.concept)+' · '+c.weak+' of '+c.sample+' questions weak<small>'+esc(chapterBy(c.chapter)?.name)+'</small></span></button>';
     next+=due.length?due.slice(0,3).map(c=>{
       const chapter=chapterBy(c.id),m=metrics("chapter",c.id);

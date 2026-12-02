@@ -165,16 +165,16 @@ function dashboard() {
         day: "numeric",
       }),
     ) +
-    '</small></div>'+goalCard()+'<section class="today"><h2>Daily practice</h2><p>' +
+    '</small></div><section class="today"><h2>Daily practice</h2><p>' +
     due +
     " due for review · " +
     fresh +
-    ' new questions</p><button class="light" data-action="start" ' +
+    ' new questions'+(goal.target?' · '+goal.done+'/'+goal.target+' today':'')+'</p><div class="practice-actions"><button class="light" data-action="start" ' +
     (m.ready ? "" : "disabled") +
     ">" +
     icon("play", 16) +
     (m.ready ? "Start practice" : "All caught up") +
-    '</button> <button class="light" data-practice="all" data-paperless>No pen &amp; paper</button> '+(!goal.done?'<button class="light" data-short="quick">Quick 3</button> ':'')+'<button class="light" data-plan-minutes="10">Short revision plan</button></section>'+gardenCard()+rhythmCard()+'<div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
+    '</button> <button class="light" data-practice="all" data-paperless>No pen &amp; paper</button> '+(!goal.done?'<button class="light" data-short="quick">Quick 3</button> ':'')+'<button class="light" data-plan-minutes="10">Short revision plan</button></div></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
     esc(librarySearch) + '"><div id="matches">' + matchingRows() + '</div>' 
   );
 }
@@ -767,7 +767,7 @@ document.addEventListener("visibilitychange",async ()=>{
     await refreshHome();
     if(session || busy || dlg.open || page!=="Dashboard" || studyLevel!=="root")return;
     const fresh=document.createElement("template");fresh.innerHTML=dashboard();
-    for(const selector of [".today","#goal","#garden","#rhythm","#matches"]){
+    for(const selector of [".today","#matches"]){
       const old=$(selector),updated=fresh.content.querySelector(selector);
       if(old && updated && !old.contains(document.activeElement) && !old.isEqualNode(updated))old.replaceWith(updated);
     }

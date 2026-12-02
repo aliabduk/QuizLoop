@@ -16,18 +16,6 @@ function goalCard(){
     (goal.exam_date?'':'<button class="textbtn" data-show-date>Set your exam date</button>')+
     '<p>Today’s target · '+goal.done+' of '+goal.target+' done</p><progress aria-label="Daily practice target" value="'+goal.done+'" max="'+Math.max(1,goal.target)+'"></progress></section>';
 }
-function gardenCard(){
-  const count=garden.reduce((n,c)=>n+c.fading+c.wilting,0);
-  return '<section class="panel" id="garden"><h2>Memory garden</h2>'+data.subjects.map(s=>{
-    const dots=garden.filter(c=>c.subject===s.id).map(c=>{
-      const status=!c.total_attempted?'Not started':c.wilting/c.total_attempted>=0.2?'Wilting':(c.fading+c.wilting)/c.total_attempted>=0.25?'Fading':'Fresh';
-      const name=(chapterBy(c.id)?.name||'Chapter')+' · '+status;
-      return '<button class="garden-dot" data-state="'+status+'" title="'+esc(name)+'" aria-label="'+esc(name)+'" data-path="'+route("chapter",c.id)+'">'+({"Fresh":"●","Fading":"◐","Wilting":"◆","Not started":"○"})[status]+'</button>';
-    }).join("");
-    return dots?'<div class="dot-row"><strong>'+esc(s.name)+'</strong><div>'+dots+'</div></div>':'';
-  }).join("")+'<small>● Fresh · ◐ Fading · ◆ Wilting · ○ Not started</small>'+
-    (count?'<p><button class="outline" data-short="rescue">Rescue '+Math.min(5,count)+' fading '+(Math.min(5,count)===1?'memory':'memories')+'</button></p>':'')+'</section>';
-}
 function rhythmCard(){
   const week=goal.week.slice(-7),active=week.filter(d=>d.n>=3||d.covered).length,target=goal.settings.weekly_goal;
   const cell=(d,i,mini)=>{
