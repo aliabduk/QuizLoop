@@ -1,6 +1,9 @@
 let revisionPlan;
-async function previewPlan(minutes){
-  revisionPlan=await rpc("plan",{minutes});
+async function previewPlan(minutes,cid){
+  cid=cid || (dlg.open && document.querySelector("#plan-budget") && revisionPlan?.chapter);
+  if(!cid)return chapterPicker("timed",null,minutes);
+  revisionPlan=await rpc("chapter_plan",{minutes,cid});
+  revisionPlan.chapter=cid;
   const {cards,samples,seconds}=revisionPlan;
   const groups=new Map();
   for(const c of cards){

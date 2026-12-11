@@ -142,3 +142,58 @@ The sender selects the most recently registered device, chooses the selected rem
 On iOS/iPadOS, Web Push requires a supported Home Screen installation. Permission is requested in response to the learner enabling the toggle. Only common browser push provider HTTPS endpoints are accepted. Bump the service worker cache constant whenever static assets change.
 
 [Supabase scheduled Edge Functions](https://supabase.com/docs/guides/functions/schedule-functions) · [WebKit Home Screen push](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+
+## Syllabus and weekly planning
+
+For an installation already running the version supplied with this update, run
+`supabase/weekly_syllabus.sql` in the Supabase SQL editor, then redeploy the
+frontend. For a new project, follow the original setup using the updated
+`supabase/setup.sql`, which includes this migration.
+
+Open **Syllabus → Import syllabus** as an administrator. Download the Excel
+template there, or upload an XLSX, XLS or CSV with these columns.
+
+| Subject | Deck | Topic | Marks |
+| --- | --- | --- | --- |
+| Industrial Engineering | Linear Programming | Duality | 4 |
+| Industrial Engineering | Linear Programming | Sensitivity analysis | 6 |
+
+These marks illustrate the format. Enter the marks from your exam syllabus.
+The importer reads the first worksheet. Subject and Deck are required. Chapter
+is accepted as the column name for Deck. With only subject and deck, the deck
+itself becomes a trackable topic. For a chapter-level mark allocation, use one
+row for the chapter or apportion the marks across its topics. Missing marks
+remain unknown. Reimporting matching names updates supplied marks and preserves
+reading status and personal ratings. The whole import commits together.
+
+The app uses a chapter as its practice unit. Import creates or reuses the subject,
+chapter and matching deck without requiring any questions. In the existing
+question importer use the same Subject and Chapter, and set Concept to the
+syllabus Topic for topic-level question coverage. Untagged questions still count
+toward chapter progress. A super admin can choose an exam to map subjects and
+assign the outline. Exam admins import into their mapped subjects. Existing
+shared-subject creation permissions still apply.
+
+Learners mark reading complete and choose a personal difficulty level from 1 to
+5 per topic. The plan initially uses 60 minutes per study day, the existing
+weekly study-day goal and up to three focus chapters. Pins stay until removed.
+Other assigned chapters enter the queue automatically. The planner prioritises
+harder pending topics, includes due reviews, and uses topic marks times personal
+difficulty to apportion time. Unrated topics use 3 and missing marks use 1.
+A small allowance remains for zero-mark topics. Scheduled days and available
+minutes recalculate from current activity. Practice answers with recorded timing
+use those seconds. Untimed answers, including quiz picks, use an estimated 90
+seconds each. Reading completion is tracked separately.
+
+General, subject, quick, paperless, timed and rescue practice select a single
+chapter before starting. Explicitly configured quizzes can still span subjects.
+Submitted or expired quiz picks feed the same attempt history as practice.
+Unanswered items are skipped. Migration includes earlier completed/expired
+quizzes with surviving questions. Legacy runs lacking an exam use the existing
+question-to-exam inference. Correct early quiz answers count as activity without
+pushing a future review later. Incorrect quiz answers become due after ten
+minutes. Repeated submissions reuse the same attempt identity.
+
+Run the planner regression checks with `node tests/weekly-plan.cjs`.
+A transactional Supabase integration fixture is provided at
+`tests/weekly-syllabus.sql` for use on a disposable database after setup.

@@ -12,6 +12,7 @@ function readPath() {
     "Quiz",
     "Saved",
     "Insights",
+    "Syllabus",
     "Dashboard",
     ...(data.admin ? ["Admin"] : []),
   ].includes(tab)

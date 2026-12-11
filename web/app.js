@@ -114,6 +114,7 @@ function render() {
     icon("layers", 24) +
     "</span>Quiz Loop</div>" +
     nav("Dashboard", "home") +
+    nav("Syllabus", "book") +
     nav("Quiz", "clock") +
     nav("Saved", "layers") +
     nav("Insights", "chart") +
@@ -135,6 +136,7 @@ function render() {
     ? review()
     : page === "Admin" && data.admin
       ? adminWorkspace()
+      : page === "Syllabus" ? syllabusPage()
       : page === "Quiz"
         ? quizView()
         : page === "Saved"
@@ -186,6 +188,7 @@ function shuffle(xs) {
   return xs;
 }
 async function start(level, id, paperless=false) {
+  if(!level || level==="all" || level==="subject")return chapterPicker(paperless?"paperless":"practice",level==="subject"?id:null);
   session = { paperless,level: level || "all", id: id || null, idx: 0, hits: 0 };
   try { await loadCard(); } catch (e) { session = null; throw e; }
 }
@@ -530,10 +533,12 @@ document.addEventListener("click", (e) => {
   let b = e.target.closest("button");
   if (!b || b.disabled || busy || (b.form && b.type === "submit")) return;
   if (b.dataset.nav) {
+    if(b.dataset.nav==="Syllabus") {run(async()=>{await refreshHome();openPath("Syllabus");});return;}
     openPath(b.dataset.nav);
     return;
   }
   run(async () => {
+    if(await syllabusClick(b))return;
     if(b.dataset.short)return shortSession(b.dataset.short);
     if("clearDate" in b.dataset)return setDate(null);
     if("showDate" in b.dataset){b.outerHTML=dateForm();const input=$("#goal input");input.focus();try{input.showPicker();}catch{}return;}
@@ -762,9 +767,10 @@ boot().catch((e) => {
   $("#retry").onclick = () => location.reload();
 });
 document.addEventListener("visibilitychange",async ()=>{
-  if(document.hidden || !user || !data || session || busy || dlg.open || page!=="Dashboard")return;
+  if(document.hidden || !user || !data || session || busy || dlg.open || !["Dashboard","Syllabus"].includes(page))return;
   try{
     await refreshHome();
+    if(!session && !busy && !dlg.open && page==="Syllabus"){render();return;}
     if(session || busy || dlg.open || page!=="Dashboard" || studyLevel!=="root")return;
     const fresh=document.createElement("template");fresh.innerHTML=dashboard();
     for(const selector of [".today","#matches"]){

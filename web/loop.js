@@ -150,6 +150,7 @@ setInterval(async () => {
     nextSync = Date.now() + 5000;
     await run(async () => {
       await syncQuiz();
+      if(quiz?.finished)await refreshHome();
       render();
     });
   }
@@ -325,7 +326,7 @@ async function loopClick(b) {
         picked: v.quizPick,
       }),
     );
-    if(quiz.finished)render();
+    if(quiz.finished){await refreshHome();render();}
     else for(const option of document.querySelectorAll("[data-quiz-pick]"))option.setAttribute("aria-pressed",String(option===b));
   } else if ("finishQuiz" in v) {
     modal(
@@ -338,6 +339,7 @@ async function loopClick(b) {
     );
   } else if ("confirmFinish" in v) {
     acceptQuiz(await rpc("quiz", { op: "finish", run_id: quiz.id }));
+    await refreshHome();
     dlg.close();
     render();
   } else return false;
