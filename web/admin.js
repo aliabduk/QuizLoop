@@ -38,7 +38,7 @@ function syllabusManagement(){
   return '<section class="panel stack"><div><h2>Manage the exam syllabus</h2><p>Import the syllabus from an Excel or CSV file. Syllabus import creates or matches subjects and chapters and updates optional topic names and marks. It does not delete existing questions or practice history.</p></div>'+ 
     '<div class="admin-stats"><div><strong>'+subjectCount+'</strong><small>Subjects</small></div><div><strong>'+chapterCount+'</strong><small>Chapters</small></div><div><strong>'+topicCount+'</strong><small>Topic entries</small></div></div>'+ 
     '<div class="row"><button class="primary" data-outline-import>Import syllabus</button><button class="outline" data-outline-template>Download template</button></div>'+ 
-    '<p class="muted">Use Catalogue to add, rename, move or merge subjects and chapters. Questions are organised directly under chapters; learners do not need to manage decks.</p></section>';
+    '<p class="muted">Use Catalogue to add, rename, move or merge subjects and chapters. Questions are organised directly under chapters. Use the Chapter column in the syllabus template so it matches the question bank; legacy Deck headings are still accepted.</p></section>';
 }
 
 function reviewQueue(){

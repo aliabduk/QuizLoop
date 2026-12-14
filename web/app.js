@@ -114,7 +114,6 @@ function render() {
     icon("layers", 24) +
     "</span>Quiz Loop</div>" +
     nav("Dashboard", "home", "Home") +
-    nav("Syllabus", "book", "Subjects") +
     nav("Revision", "clock") +
     nav("Quiz", "play") +
     nav("Saved", "layers") +
@@ -178,7 +177,7 @@ function dashboard() {
     ">" +
     icon("play", 16) +
     (m.ready ? "Start practice" : "All caught up") +
-    '</button> <button class="light" data-path="Revision">Review due questions</button></div></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
+    '</button> <button class="outline" data-action="start" data-paperless ' + (m.ready ? "" : "disabled") + '>No pen &amp; paper</button> <button class="light" data-path="Revision">Review due questions</button></div></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
     esc(librarySearch) + '"><div id="matches">' + matchingRows() + '</div>' 
   );
 }
@@ -190,7 +189,8 @@ function shuffle(xs) {
   return xs;
 }
 async function start(level, id, paperless=false) {
-  if(!level || level==="all" || level==="subject")return chapterPicker(paperless?"paperless":"practice",level==="subject"?id:null);
+  // Start immediately at the current scope: Home = all, subject page = subject,
+  // chapter page = chapter. Chapter selection is reserved for explicit planners.
   session = { paperless,level: level || "all", id: id || null, idx: 0, hits: 0 };
   try { await loadCard(); } catch (e) { session = null; throw e; }
 }
@@ -381,7 +381,7 @@ function admin() {
     (examState.role === "super" ? '<label class="field">Question audience<select id="question-audience"><option value="">All exams mapped to the subject</option>' +
       examOptions(examState.exams, questionAudience) + '</select></label>' : "") +
     (importing
-      ? '<div class="stack"><p>Enter the correct answer under Option A. Options C and D are optional. An Exam column sets the audience for each row. A blank Exam cell is shared when imported by the super admin.</p><button class="outline" data-action="template">Download Excel template</button><label class="field">Select workbook<input type="file" id="workbook" accept=".xlsx"></label><p id="import-info">' +
+      ? '<div class="stack"><p>Enter the correct answer under Option A. Options C and D are optional. Question type: <strong>Theory or Concept</strong>, <strong>Mental Math</strong>, or <strong>Needs pen and Paper</strong>. Leave it blank for automatic classification. No pen &amp; paper practice includes Theory/Concept and Mental Math questions only. An optional Exam column sets the audience for each row.</p><button class="outline" data-action="template">Download Excel template</button><label class="field">Select workbook<input type="file" id="workbook" accept=".xlsx"></label><p id="import-info">' +
         esc(adminMessage) +
         '</p><button class="primary" data-action="import" ' +
         (!importRows.length ? "disabled" : "") +
@@ -458,10 +458,19 @@ function template() {
         "$TJ/(GL)$",
         "$GL/(TJ)$",
         "Assume linear elasticity and constant torque.",
+        "",
+        "Theory or Concept",
       ],
     ]),
     "Questions",
   );
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+    ["Question type", "Accepted value", "Practice behaviour"],
+    ["Theory or Concept", "Theory or Concept / Conceptual / conceptual", "Included in No pen & paper practice"],
+    ["Mental Math", "Mental Math / mental", "Included in No pen & paper practice"],
+    ["Needs pen and Paper", "Needs pen and Paper / Written / written", "Excluded from No pen & paper practice"],
+    ["Automatic", "Leave blank", "The app classifies the question automatically where possible"]
+  ]), "Instructions");
   XLSX.writeFile(wb, "Quiz_Loop_Questions.xlsx");
 }
 function parseRows(sheet,assets) {
@@ -489,8 +498,14 @@ function parseRows(sheet,assets) {
       throw Error("Row " + (i + 2) + " is missing a required value.");
     if (new Set(options.map((v) => v.toLowerCase())).size !== options.length)
       throw Error("Duplicate options in row " + (i + 2) + ".");
-    const kind=type.toLowerCase();
-    if(kind && !["conceptual","mental","written"].includes(kind))throw Error("Row "+(i+2)+": use conceptual, mental, written or a blank Question type.");
+    const kindInput=type.trim().toLowerCase();
+    const kindAliases={
+      "theory or concept":"conceptual", "theory/concept":"conceptual", "concept":"conceptual", "conceptual":"conceptual",
+      "mental math":"mental", "mental mathematics":"mental", "mental":"mental",
+      "needs pen and paper":"written", "needs pen & paper":"written", "pen and paper":"written", "written":"written"
+    };
+    const kind=kindInput ? kindAliases[kindInput] : "";
+    if(kindInput && !kind)throw Error("Row "+(i+2)+": Question type must be Theory or Concept, Mental Math, Needs pen and Paper, or blank.");
     const item={subject,chapter,prompt,options,explanation,concept,kind};
     for(const [slot,prefix] of [["figure","Figure"],["solution_figure","Solution figure"]]){
       const key=row[head.indexOf(prefix+" key")];if(!key)continue;
@@ -572,7 +587,7 @@ document.addEventListener("click", (e) => {
         }
         break;
       case "start":
-        await start();
+        await start("all", null, b.hasAttribute("data-paperless"));
         break;
       case "account":
         account();

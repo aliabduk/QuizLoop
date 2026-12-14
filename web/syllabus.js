@@ -125,14 +125,14 @@ function chapterPicker(mode,subject,minutes){
 
 function outlineImport(){
   importPreview=null;
-  modal('Import syllabus','<p>Upload an Excel or CSV file. Use Subject, Deck (or Chapter), and optional Topic and Marks. Enter the exam marks for that topic once. Leave Marks blank for an unknown weight. Repeat the deck on each topic row. Names match existing chapters exactly.</p><button class="textbtn" data-outline-template>Download template</button>'+
+  modal('Import syllabus','<p>Upload an Excel or CSV file using Subject, Chapter, Topic and Marks. Chapter must match the Chapter column used in the question bank. Topic and Marks are optional syllabus details; repeat the chapter for each topic. Older templates using Deck are also accepted as Chapter.</p><button class="textbtn" data-outline-template>Download template</button>'+
    (examState.role==='super'?'<label class="field">Assign to exam<select id="outline-exam"><option value="">Shared catalogue</option>'+examOptions(examState.exams,examState.active)+'</select></label>':'')+
    '<label class="field">Syllabus file<input id="outline-file" type="file" accept=".xlsx,.xls,.csv"></label><p id="outline-preview" role="status"></p><button class="primary" disabled data-outline-save>Import rows</button>');
 }
 function parseOutline(grid){
   const headers=(grid.shift()||[]).map(x=>String(x).trim().toLowerCase());
   const s=headers.indexOf('subject'),c=headers.includes('deck')?headers.indexOf('deck'):headers.indexOf('chapter'),t=headers.indexOf('topic');
-  if(s<0||c<0)throw Error('Include Subject and Deck or Chapter column headers.');
+  if(s<0||c<0)throw Error('Include Subject and Chapter column headers. (Legacy Deck is also accepted.)');
   const m=headers.indexOf('marks'),rows=[],weights=new Map();
   grid.forEach((r,i)=>{
     if(!r.some(x=>String(x??'').trim()))return;
@@ -183,7 +183,7 @@ async function syllabusClick(b){
   if('outlineImport' in v)outlineImport();
   else if('outlineTemplate' in v){
     await loadExcel();const book=XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Subject','Deck','Topic','Marks'],['Industrial Engineering','Linear Programming','Duality',4],['Industrial Engineering','Linear Programming','Sensitivity analysis',6]]),'Syllabus');
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Subject','Chapter','Topic','Marks'],['Industrial Engineering','Linear Programming','Duality',4],['Industrial Engineering','Linear Programming','Sensitivity analysis',6]]),'Syllabus');
     XLSX.writeFile(book,'Quiz_Loop_Syllabus.xlsx');
   }else if('outlineSave' in v){
     if(!importPreview)return true;
