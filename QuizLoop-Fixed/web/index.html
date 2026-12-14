@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#153d38" />
+    <title>Quiz Loop · Revision dashboard</title>
+    <link rel="stylesheet" href="vendor/katex.css" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="study.css" />
+    <link rel="stylesheet" href="loop.css" />
+    <link rel="stylesheet" href="admin.css" />
+    <link rel="manifest" href="manifest.webmanifest" />
+  </head>
+  <body>
+    <div id="app"><main class="wrap" aria-busy="true"><p role="status">Loading practice…</p><div class="panel skeleton"></div></main></div>
+    <dialog id="dialog"></dialog><dialog id="figure-view" aria-label="Enlarged figure"><form method="dialog"><button class="outline" type="button" onclick="this.closest('dialog').close()">Close figure</button></form><div><img alt=""></div></dialog>
+    <div id="toast" role="status"></div>
+    <script defer src="vendor/katex.js"></script>
+    <script defer src="vendor/supabase.js"></script>
+
+    <script defer src="config.js"></script>
+    <script defer src="figures.js"></script><script defer src="planner.js"></script><script defer src="syllabus.js"></script>
+    <script defer src="study.js"></script>
+    <script defer src="loop.js"></script>
+    <script defer src="exams.js"></script>
+    <script defer src="admin.js"></script>
+    <script defer src="retention.js"></script><script defer src="app.js"></script>
+  </body>
+</html>
