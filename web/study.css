@@ -306,3 +306,49 @@ progress::-moz-progress-bar {
 @media(max-width:680px){.side .nav{min-width:0;padding-inline:2px;font-size:10.5px}}
 .difficulty {display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;font-size:.9rem}
 .difficulty input {max-width:7em}
+
+
+/* Ensure the same practice features are visible on mobile and desktop */
+@media (max-width: 680px) {
+  .studyhead {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+  }
+  .studyhead > button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 48px;
+    margin: 0;
+    white-space: normal;
+    text-align: center;
+  }
+  .studyhead .primary {
+    margin-top: 4px;
+  }
+}
+
+
+@media (max-width: 680px) {
+  .side {
+    display: flex;
+    justify-content: space-between;
+    gap: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .side .nav {
+    flex: 1 0 0;
+    min-width: 0;
+    padding: 5px 1px;
+    font-size: clamp(9px, 2.7vw, 11px);
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+  .side .nav svg {
+    flex: 0 0 auto;
+  }
+}

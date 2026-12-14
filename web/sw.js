@@ -1,4 +1,5 @@
-const CACHE="quiz-loop-static-9.0";
+self.addEventListener("install",event=>event.waitUntil(self.skipWaiting()));
+const CACHE="quiz-loop-static-9.1";
 const staticPath=/^\/(?:$|index\.html$|[\w-]+\.(?:css|js|png|webmanifest)$|vendor\/[\w./-]+$)/;
 self.addEventListener("activate",event=>event.waitUntil((async()=>{
   for(const key of await caches.keys())if(key.startsWith("quiz-loop-static-")&&key!==CACHE)await caches.delete(key);

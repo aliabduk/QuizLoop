@@ -179,3 +179,29 @@ dialog {
 @media (max-width: 339px) {
   .practice-actions { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+/* Mobile-first visibility for the main practice actions */
+@media (max-width: 680px) {
+  .today .practice-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+    width: 100%;
+  }
+  .today .practice-actions button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 48px;
+    margin: 0;
+    white-space: normal;
+    text-align: center;
+  }
+  .today .practice-actions button[data-paperless] {
+    border: 1px solid #b7d0c2;
+    background: rgba(255,255,255,.08);
+    color: #fff;
+  }
+}

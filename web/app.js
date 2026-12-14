@@ -796,4 +796,4 @@ document.addEventListener("visibilitychange",async ()=>{
     }
   }catch(err){toast(err.message);}
 });
-if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"}).then(reg=>reg.update()).catch(()=>{});
