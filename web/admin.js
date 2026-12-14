@@ -1,4 +1,5 @@
 const sections = [
+  ["syllabus","Syllabus management","book"],
   ["catalogue","Catalogue","layers"],["questions","Add question","book"],["import","Excel import & export","matrix"],
   ["review","Review queue","check"],["users","Users","user"],["exams","Exams","calendar"]
 ];
@@ -13,13 +14,14 @@ function uiButton(label,attrs,style="outline") {
 }
 function adminLink(slug,label,style="outline") {return uiButton(label,'data-path="Admin/'+slug+'"',style);}
 function adminWorkspace() {
-  const allowed=sections.filter(([key])=>examState.role==="super" || ["questions","import","catalogue"].includes(key));
+  const allowed=sections.filter(([key])=>examState.role==="super" || ["syllabus","questions","import","catalogue"].includes(key));
   const slug=location.hash.split("/")[1] || "";
   const entry=allowed.find(([key])=>key===slug);
   if(!entry) return '<h1>Administration</h1>'+examBanner()+'<div class="admin-launch">'+allowed.map(([key,title,symbol])=>
     '<button class="work-card" data-path="Admin/'+key+'"><span class="tile sage">'+icon(symbol)+'</span><strong>'+title+
     '</strong><span class="chev">›</span></button>').join("")+'</div>';
   let body="";
+  if(slug==="syllabus") body=syllabusManagement();
   if(slug==="catalogue") body=catalogueEditor();
   if(slug==="questions" || slug==="import") {adminMode=slug==="import"?"Excel import":"Question";if(slug==="import")loadExcel().catch(e=>toast(e.message));body=admin();}
   if(slug==="users") body=accountManagement();
@@ -29,6 +31,16 @@ function adminWorkspace() {
     '<button data-path="Admin/'+key+'" '+(key===slug?'aria-current="page"':'')+'>'+icon(symbol,16)+esc(title)+'</button>').join("")+'</nav>';
   return back("Admin","Administration")+nav+'<h1>'+entry[1]+'</h1>'+examBanner()+body;
 }
+function syllabusManagement(){
+  const chapterCount=data.chapters.length;
+  const subjectCount=data.subjects.length;
+  const topicCount=weekly.topics.length;
+  return '<section class="panel stack"><div><h2>Manage the exam syllabus</h2><p>Import the syllabus from an Excel or CSV file. Syllabus import creates or matches subjects and chapters and updates optional topic names and marks. It does not delete existing questions or practice history.</p></div>'+ 
+    '<div class="admin-stats"><div><strong>'+subjectCount+'</strong><small>Subjects</small></div><div><strong>'+chapterCount+'</strong><small>Chapters</small></div><div><strong>'+topicCount+'</strong><small>Topic entries</small></div></div>'+ 
+    '<div class="row"><button class="primary" data-outline-import>Import syllabus</button><button class="outline" data-outline-template>Download template</button></div>'+ 
+    '<p class="muted">Use Catalogue to add, rename, move or merge subjects and chapters. Questions are organised directly under chapters; learners do not need to manage decks.</p></section>';
+}
+
 function reviewQueue(){
   const rows=new Map(studyTools.flags.map(q=>[q.id,{prompt:q.prompt,flags:q.flags,reports:[]}]));
   for(const report of studyTools.reports){

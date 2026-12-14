@@ -2,6 +2,7 @@ let goal, garden=[];
 const zoneName=()=>Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 async function refreshHome(){
   const value=await rpc("bootstrap",{zone_name:zoneName()});
+  weekly=value.weekly;
   data=value.dashboard;
   data.groups=data.groups.map(([subject,chapter,total,seen,learned,ready,missed])=>({subject,chapter,total,seen,learned,ready,missed}));studyTools=value.tools;goal=value.goal;garden=value.garden;
 }
@@ -51,9 +52,10 @@ async function setDate(date){
   await rpc("set_exam_date",{exam_date:date});await refreshHome();if(dlg.open)account();if(!session)render();
 }
 document.addEventListener("submit",e=>{if(e.target.matches("[data-date-form]")){e.preventDefault();e.stopImmediatePropagation();run(()=>setDate(new FormData(e.target).get("date")));}});
-async function shortSession(mode){
-  revisionPlan=await rpc("short_plan",{mode,quantity:mode==="quick"?3:5});
-  if(!revisionPlan.cards.length && mode==="rescue")revisionPlan=await rpc("short_plan",{mode:"quick",quantity:3});
+async function shortSession(mode,cid){
+  if(!cid)return chapterPicker(mode);
+  revisionPlan=await rpc("chapter_short",{cid,mode,quantity:mode==="quick"?3:5});
+  if(!revisionPlan.cards.length && mode==="rescue")revisionPlan=await rpc("chapter_short",{cid,mode:"quick",quantity:3});
   await startPlan();
 }
 let lastLine="";

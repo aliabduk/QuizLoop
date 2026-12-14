@@ -19,7 +19,7 @@ on conflict do nothing;
 
 ## First use
 
-In Admin, add a subject and chapter, or choose Excel import to download a workbook. Use one question per row and put the correct answer in Option A. Questions belong directly to chapters. Older workbooks with a Deck column are accepted. New Supabase projects start with an empty question bank. Browser-only sample attempts from the old demo are separate from authenticated records.
+In Admin → Syllabus management, import the syllabus using the syllabus workbook template. This creates or matches subjects and chapters and imports optional topic names and marks. Use Admin → Catalogue to add or edit subjects and chapters. Use Admin → Excel import & export for the question bank. Put one question per row and the correct answer in Option A. Questions belong directly to chapters; older question workbooks with a Deck column are accepted. New Supabase projects start with an empty question bank. Browser-only sample attempts from the old demo are separate from authenticated records.
 
 To verify the deployment, import one question as admin, assign the subject to an exam and approve the student for that exam under Admin → Users, answer it using that student account, then sign in as the same student on another device and check the chapter progress. The student account should have no Admin tab. After changing Vercel environment variables, redeploy.
 
@@ -39,6 +39,7 @@ Run supabase/upgrade_quiz_loop.sql once in the existing Recall Studio / Quiz Loo
 4. In **Admin → Catalogue**, choose a subject to see its chapters. Open a chapter to see its questions, or move and merge chapters using their card actions. Moving a chapter across subjects changes which exams can see its shared questions.
 5. **Admin → Excel import & export** provides the Excel template and upload. The super admin can export every question, including unmapped subjects and exam-specific questions. Each row has the correct answer in Option A. The optional Exam column preserves the audience by exam name. A blank Exam cell in a super-admin import means shared. If importing into another installation, create the referenced exams and subject mappings first. Rows without an Exam column follow the chosen audience. Imports validate the workbook first and save batches of 500. Reimporting skips matching content in the same chapter and audience. Select the file again to restart a cancelled import.
 6. **Review queue** groups flags and written reports by question.
+7. **Syllabus management** is available from the Admin workspace. Import the syllabus there; learners see only subjects, chapters and their practice progress.
 
 The chapter-only upgrade keeps existing question IDs and learning history, including separate records that had the same prompt in different decks. Former deck bookmarks open their parent chapter. The workbook exports question content and exam audiences. User accounts and practice histories stay in the database.
 
@@ -60,13 +61,13 @@ A timed quiz draws up to 100 distinct questions from selected subjects, spreadin
 
 Changing an answer key regrades recorded practice choices. For affected learners the current correct streak and due time are recalculated from the latest attempt in the current cycle. Earlier versions did not record reset times, so the upgrade starts each legacy cycle at its known recorded streak. Correction of wording alone keeps practice schedules intact. Timed quiz history applies key corrections to matching option snapshots. Opening the header bell shows in-app corrections for questions the learner flagged and can still access, including the current answer and explanation.
 
-Insights prioritizes due chapters with repeatedly missed questions or weak repeat-attempt accuracy during the last 30 days. Revise opens due reviews in that chapter. The report also compares consecutive seven-day periods, shows daily practice and active days, and separates repeat-attempt accuracy from coverage. Saved questions can be searched, filtered by chapter and practised when eligible.
+Revision lists chapters with due questions and starts a chapter-scoped review. Progress shows overall coverage, learned questions, latest-answer accuracy, subject progress and chapters with a high share of incorrect latest answers. Saved questions can be searched, filtered by chapter and practised when eligible.
 
 ## Engineering figures and short revision plans
 
 In Admin → Add question, attach a PNG, JPEG or WebP of up to 1 MiB to the prompt, the explanation, or both. Add a caption describing the apparatus, axes, units or dimensions. The super admin can update existing questions from Catalogue → chapter → Edit question. Learners can tap a figure to inspect the full-size image. Practice feedback and completed quizzes show solution figures. Excel exports include a Figures worksheet with the image data, so reimporting the workbook restores the attachments and captions.
 
-On Dashboard, select Short revision plan and choose 5–60 minutes. The preview lists the chapters and the number of reviews, repeatedly missed questions and new questions. Due reviews take priority, with extra priority for unrecovered repeated misses. When both pools have enough questions, every fifth slot introduces a new question. The planner starts at 90 seconds per question. After five valid practice timings, it uses the median of up to 40 recent answers plus 15 seconds for feedback. It skips scheduled questions that are not due and allows the current question to be completed when the time runs out. Daily practice remains open-ended.
+The learner interface is intentionally kept simple: Home starts practice, Subjects opens the subject and chapter catalogue, Revision lists chapters with reviews due, Quiz contains timed quizzes, Saved contains bookmarked questions, and Progress shows basic coverage and accuracy. The automatic weekly study planner and topic-difficulty controls remain out of the learner navigation; the underlying syllabus and practice history are retained.
 
 For an existing installation, run supabase/upgrade_quiz_loop.sql in the Supabase SQL Editor, then redeploy the web app. The migration preserves existing question IDs. Figures are stored privately in the database and identical files share storage.
 
@@ -104,7 +105,7 @@ Two prior misses within 30 days lower the result by one more stage, down to zero
 
 New cards favour started chapters below 60% coverage, then weightage and weakness. Recent chapters and concepts guide diversification. New question types are ordered from conceptual through mental to written. For timed quizzes, a named concept contributes at most max(2, ceil(quiz length / 4)). If the pool cannot supply enough questions within the cap, choose a shorter quiz or more subjects. Plans currently take at most two questions per named concept in the **whole plan**. This stricter choice may shorten a plan in a bank with few concepts. Untagged questions are independent.
 
-**Retention and readiness in Insights.** Freshness is the remaining fraction of the scheduled interval, clipped to 0–1. The dashboard focuses on practice, today’s target and subject search. The exam countdown, readiness and weekly rhythm are in Insights. Rescue normally requests five cards, with up to ten supported by the RPC. A near-due early rescue requires the same last-answer timestamp the plan observed. The short wait following a wrong answer still applies.
+**Retention and readiness.** Freshness is the remaining fraction of the scheduled interval, clipped to 0–1. The learner navigation focuses on Home, Subjects, Revision, Quiz, Saved and Progress. The automatic weekly study planner and topic-difficulty controls are not exposed in the learner workflow. The underlying retention schedule, topic metadata and historical records remain in the database.
 
 Readiness weights chapter mastery by its editable weightage (zero or blank uses one). Mastery combines learned coverage (40%), 30-day repeat accuracy (30%, one prior hit and one prior miss for smoothing) and mean attempted-card freshness (30%). Unstarted chapters contribute zero. The first score each local day provides the comparison for a future day. On a missing day the delta uses the closest earlier snapshot. The weekly goal defaults to four study days and accepts three through seven. Three practice answers make a day active. One intervening gap per week can be covered by active neighbours. Quick 3 requests three available cards.
 
@@ -137,8 +138,63 @@ Vercel continues to host only static assets. Supabase Cron evaluates reminder el
 select cron.schedule('quiz-loop-reminders','*/15 * * * *','select recall.send_reminders()');
 ```
 
-The sender selects the most recently registered device, chooses the selected reminder time or the most frequent local study hour over 30 days (minimum ten attempts, fallback 19:00) and skips the learner after any practice today. Eligible conditions are five due cards, three fading cards or an exam within 14 days. Quiet hours run from 22:00 until 07:00. A queued delivery reserves the day and counts towards the three-per-week limit, even if transport subsequently fails. This favours avoiding duplicate messages. The next execution processes 404/410 responses and removes expired endpoints. Learners can also start a rescue from Revise next in Insights.
+The sender selects the most recently registered device, chooses the selected reminder time or the most frequent local study hour over 30 days (minimum ten attempts, fallback 19:00) and skips the learner after any practice today. Eligible conditions are five due cards, three fading cards or an exam within 14 days. Quiet hours run from 22:00 until 07:00. A queued delivery reserves the day and counts towards the three-per-week limit, even if transport subsequently fails. This favours avoiding duplicate messages. The next execution processes 404/410 responses and removes expired endpoints.
 
 On iOS/iPadOS, Web Push requires a supported Home Screen installation. Permission is requested in response to the learner enabling the toggle. Only common browser push provider HTTPS endpoints are accepted. Bump the service worker cache constant whenever static assets change.
 
 [Supabase scheduled Edge Functions](https://supabase.com/docs/guides/functions/schedule-functions) · [WebKit Home Screen push](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+
+## Syllabus and weekly planning
+
+For an installation already running the version supplied with this update, run
+`supabase/weekly_syllabus.sql` in the Supabase SQL editor, then redeploy the
+frontend. For a new project, follow the original setup using the updated
+`supabase/setup.sql`, which includes this migration.
+
+Open **Admin → Syllabus management → Import syllabus**. Download the Excel
+template there, or upload an XLSX, XLS or CSV with these columns.
+
+| Subject | Deck | Topic | Marks |
+| --- | --- | --- | --- |
+| Industrial Engineering | Linear Programming | Duality | 4 |
+| Industrial Engineering | Linear Programming | Sensitivity analysis | 6 |
+
+These marks illustrate the format. Enter the marks from your exam syllabus.
+The importer reads the first worksheet. Subject and Deck are required. Chapter
+is accepted as the column name for Deck. With only subject and deck, the deck
+itself becomes a trackable topic. For a chapter-level mark allocation, use one
+row for the chapter or apportion the marks across its topics. Missing marks
+remain unknown. Reimporting matching names updates supplied marks and preserves
+reading status and personal ratings. The whole import commits together.
+
+The app uses a chapter as its practice unit. Import creates or reuses the subject,
+chapter and matching deck without requiring any questions. In the existing
+question importer use the same Subject and Chapter, and set Concept to the
+syllabus Topic for topic-level question coverage. Untagged questions still count
+toward chapter progress. A super admin can choose an exam to map subjects and
+assign the outline. Exam admins import into their mapped subjects. Existing
+shared-subject creation permissions still apply.
+
+Learners mark reading complete and choose a personal difficulty level from 1 to
+5 per topic. The plan initially uses 60 minutes per study day, the existing
+weekly study-day goal and up to three focus chapters. Pins stay until removed.
+Other assigned chapters enter the queue automatically. The planner prioritises
+harder pending topics, includes due reviews, and uses topic marks times personal
+difficulty to apportion time. Unrated topics use 3 and missing marks use 1.
+A small allowance remains for zero-mark topics. Scheduled days and available
+minutes recalculate from current activity. Practice answers with recorded timing
+use those seconds. Untimed answers, including quiz picks, use an estimated 90
+seconds each. Reading completion is tracked separately.
+
+General, subject, quick, paperless, timed and rescue practice select a single
+chapter before starting. Explicitly configured quizzes can still span subjects.
+Submitted or expired quiz picks feed the same attempt history as practice.
+Unanswered items are skipped. Migration includes earlier completed/expired
+quizzes with surviving questions. Legacy runs lacking an exam use the existing
+question-to-exam inference. Correct early quiz answers count as activity without
+pushing a future review later. Incorrect quiz answers become due after ten
+minutes. Repeated submissions reuse the same attempt identity.
+
+Run the planner regression checks with `node tests/weekly-plan.cjs`.
+A transactional Supabase integration fixture is provided at
+`tests/weekly-syllabus.sql` for use on a disposable database after setup.

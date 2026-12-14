@@ -43,3 +43,8 @@
 @media(max-width:680px){.work-nav{overflow-x:auto;flex-wrap:nowrap}.work-nav button{white-space:nowrap}.exam-context select{min-height:46px;width:100%;font-size:16px}.reading .choices .option{width:100%;min-height:56px;text-align:left}.reading .qtools button,.reading [data-step],.reading [data-action=next],.reading [data-finish-quiz]{min-height:48px}.reading .q,.reading .option{overflow-wrap:anywhere}.reading .katex-display{overflow-x:auto}.exam-context{width:100%}}
 .report-note{display:flex;justify-content:space-between;align-items:center;gap:1rem;border-top:1px solid #dfe7df;padding:.65rem 0}
 .report-note button{flex-shrink:0}
+
+.admin-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:.65rem;margin:.8rem 0}
+.admin-stats>div{background:#f1f5f1;border-radius:10px;padding:.8rem;display:flex;flex-direction:column;gap:.2rem}
+.admin-stats strong{font-size:1.35rem;color:#183c35;font-weight:700}
+.admin-stats small{color:#61716a}

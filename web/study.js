@@ -12,6 +12,8 @@ function readPath() {
     "Quiz",
     "Saved",
     "Insights",
+    "Syllabus",
+    "Revision",
     "Dashboard",
     ...(data.admin ? ["Admin"] : []),
   ].includes(tab)
@@ -230,37 +232,17 @@ function subjectAssessment(m) {
   return "Building mastery";
 }
 function insights() {
-  const subjects = data.subjects.map(item => ({item, m:metrics("subject",item.id)}))
-    .filter(({m}) => m.total > 0);
-  let html = '<h1>Learning insights</h1>'+goalCard()+rhythmCard()+'<div id="learning-report" aria-live="polite">Loading progress…</div>';
-  if (!subjects.length) return html + '<p class="panel muted">Add questions to a subject to see its progress here.</p>';
-  const percent = (n,d) => Math.round(100*n/d) + "%";
-  const guidance = {
-    "Needs attention": "Revisit these subjects first. At least 30% of attempted questions were incorrect on their latest attempt.",
-    "Strong": "At least 70% of the subject is learned, and at least 80% of attempted questions were correct on their latest attempt.",
-    "Building mastery": "Keep up the spaced reviews. Three consecutive correct answers move a question into learned.",
-    "Early practice": "Attempt five distinct questions, or the whole subject if it has fewer, to get a strength assessment.",
-    "Not started": "Start practising to establish a baseline."
-  };
-  for (const [status, note] of Object.entries(guidance)) {
-    const rows = subjects.filter(({m}) => subjectAssessment(m) === status);
-    if (!rows.length) continue;
-    rows.sort((a,b) => {
-      if (status === "Needs attention") return b.m.missed/b.m.seen - a.m.missed/a.m.seen || a.item.name.localeCompare(b.item.name);
-      return b.m.learned/b.m.total - a.m.learned/a.m.total || a.item.name.localeCompare(b.item.name);
-    });
-    html += '<section><h2 class="subheading">' + status + '</h2><p class="insightnote">' + note + '</p>';
-    for (const {item,m} of rows) {
-      const detail = m.seen ? m.pct + '% learned · ' + m.seen + ' of ' + m.total + ' attempted' +
-        ' · Latest answers correct: ' + percent(m.seen-m.missed,m.seen) : m.total + ' questions available';
-      html += '<button class="focusrow" data-path="' + route("subject",item.id) +
-        '"><span><strong>' + esc(item.name) + '</strong><small>' + detail +
-        '</small></span><span class="chev" aria-hidden="true">›</span></button>';
-    }
-    html += '</section>';
-  }
-  return html;
+  const overall=metrics();
+  const accuracy=overall.seen?Math.round(100*(overall.seen-overall.missed)/overall.seen):0;
+  const subjects=data.subjects.map(item=>({item,m:metrics("subject",item.id)})).filter(x=>x.m.total>0);
+  const chapters=data.chapters.map(item=>({item,m:metrics("chapter",item.id)})).filter(x=>x.m.total>0);
+  const weak=chapters.filter(x=>x.m.seen>0 && x.m.missed/x.m.seen>=0.3).sort((a,b)=>b.m.missed/b.m.seen-a.m.missed/a.m.seen).slice(0,5);
+  return '<div class="intro"><h1>Progress</h1><p>Your practice and syllabus coverage.</p></div>'+ 
+    '<section class="panel"><div class="admin-stats"><div><strong>'+coverage(overall.seen,overall.total)+'</strong><small>Coverage</small></div><div><strong>'+overall.seen+'</strong><small>Attempted</small></div><div><strong>'+overall.learned+'</strong><small>Learned</small></div><div><strong>'+(overall.seen?accuracy+'%':'—')+'</strong><small>Latest accuracy</small></div></div></section>'+ 
+    '<section><h2 class="subheading">Subject progress</h2>'+subjects.map(({item,m})=>'<button class="focusrow" data-path="'+route("subject",item.id)+'"><span><strong>'+esc(item.name)+'</strong><small>'+m.seen+' of '+m.total+' attempted · '+m.learned+' learned</small>'+bar(m)+'</span><span class="chev">›</span></button>').join("")+'</section>'+ 
+    (weak.length?'<section><h2 class="subheading">Chapters needing attention</h2>'+weak.map(({item,m})=>'<button class="focusrow" data-path="'+route("chapter",item.id)+'"><span><strong>'+esc(item.name)+'</strong><small>'+m.missed+' incorrect latest answers out of '+m.seen+' attempted</small></span><span class="chev">›</span></button>').join("")+'</section>':'');
 }
+
 async function loadLearningReport(){
   const el=$("#learning-report");
   if(!el)return;

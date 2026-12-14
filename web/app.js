@@ -89,7 +89,7 @@ function available(q) {
 }
 const chapterBy = (id) => data.chapters.find((c) => c.id === id),
   subjectBy = (id) => data.subjects.find((s) => s.id === id);
-function nav(p, ic) {
+function nav(p, ic, label = p) {
   return (
     '<button class="nav ' +
     (page === p ? "on" : "") +
@@ -97,7 +97,7 @@ function nav(p, ic) {
     p +
     '">' +
     icon(ic) +
-    esc(p) +
+    esc(label) +
     "</button>"
   );
 }
@@ -108,15 +108,17 @@ function render() {
     "reading",
     Boolean(session || (page === "Quiz" && quiz && !quiz.finished)),
   );
-  let title = session ? "Revision session" : page;
+  let title = session ? "Revision session" : ({Syllabus:"Subjects",Insights:"Progress"}[page] || page);
   app.innerHTML =
     '<aside class="side"><div class="brand"><span class="mark">' +
     icon("layers", 24) +
     "</span>Quiz Loop</div>" +
-    nav("Dashboard", "home") +
-    nav("Quiz", "clock") +
+    nav("Dashboard", "home", "Home") +
+    nav("Syllabus", "book", "Subjects") +
+    nav("Revision", "clock") +
+    nav("Quiz", "play") +
     nav("Saved", "layers") +
-    nav("Insights", "chart") +
+    nav("Insights", "chart", "Progress") +
     (data.admin ? nav("Admin", "gear") : "") +
     '<div class="bottom"><button class="nav" data-action="sound">' +
     icon("volume") +
@@ -135,6 +137,8 @@ function render() {
     ? review()
     : page === "Admin" && data.admin
       ? adminWorkspace()
+      : page === "Syllabus" ? syllabusPage()
+      : page === "Revision" ? revisionPage()
       : page === "Quiz"
         ? quizView()
         : page === "Saved"
@@ -174,7 +178,7 @@ function dashboard() {
     ">" +
     icon("play", 16) +
     (m.ready ? "Start practice" : "All caught up") +
-    '</button> <button class="light" data-practice="all" data-paperless>No pen &amp; paper</button> '+(!goal.done?'<button class="light" data-short="quick">Quick 3</button> ':'')+'<button class="light" data-plan-minutes="10">Short revision plan</button></div></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
+    '</button> <button class="light" data-path="Revision">Review due questions</button></div></section><div class="sectionhead"><h2>Your subjects</h2></div><p class="progress-key">Coverage · ✓ learned · ◐ in progress · ○ new</p><input class="findstudy" id="library-search" type="search" aria-label="Search subjects and chapters" placeholder="Search subjects and chapters" value="' +
     esc(librarySearch) + '"><div id="matches">' + matchingRows() + '</div>' 
   );
 }
@@ -186,6 +190,7 @@ function shuffle(xs) {
   return xs;
 }
 async function start(level, id, paperless=false) {
+  if(!level || level==="all" || level==="subject")return chapterPicker(paperless?"paperless":"practice",level==="subject"?id:null);
   session = { paperless,level: level || "all", id: id || null, idx: 0, hits: 0 };
   try { await loadCard(); } catch (e) { session = null; throw e; }
 }
@@ -530,10 +535,12 @@ document.addEventListener("click", (e) => {
   let b = e.target.closest("button");
   if (!b || b.disabled || busy || (b.form && b.type === "submit")) return;
   if (b.dataset.nav) {
+    if(b.dataset.nav==="Syllabus") {run(async()=>{await refreshHome();openPath("Syllabus");});return;}
     openPath(b.dataset.nav);
     return;
   }
   run(async () => {
+    if(await syllabusClick(b))return;
     if(b.dataset.short)return shortSession(b.dataset.short);
     if("clearDate" in b.dataset)return setDate(null);
     if("showDate" in b.dataset){b.outerHTML=dateForm();const input=$("#goal input");input.focus();try{input.showPicker();}catch{}return;}
@@ -762,9 +769,10 @@ boot().catch((e) => {
   $("#retry").onclick = () => location.reload();
 });
 document.addEventListener("visibilitychange",async ()=>{
-  if(document.hidden || !user || !data || session || busy || dlg.open || page!=="Dashboard")return;
+  if(document.hidden || !user || !data || session || busy || dlg.open || !["Dashboard","Syllabus"].includes(page))return;
   try{
     await refreshHome();
+    if(!session && !busy && !dlg.open && page==="Syllabus"){render();return;}
     if(session || busy || dlg.open || page!=="Dashboard" || studyLevel!=="root")return;
     const fresh=document.createElement("template");fresh.innerHTML=dashboard();
     for(const selector of [".today","#matches"]){
